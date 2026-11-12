@@ -1,0 +1,12 @@
+# Secrets
+.env
+*.env
+# Company files and real data - never commit
+context-private/
+data-private/
+# Dependencies and build output
+node_modules/
+__pycache__/
+.venv/
+dist/
+build/
