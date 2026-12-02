@@ -1,0 +1,65 @@
+name: CI
+
+# Runs on every push to any branch (Definition of Done: "CI green").
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  ai-layer:
+    name: AI layer (TypeScript)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ai-layer
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ai-layer/.nvmrc
+          cache: npm
+          cache-dependency-path: ai-layer/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  eval:
+    name: Evaluation (Python)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: eval
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      # --group needs pip 25.1 or newer
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install --group dev
+      - run: ruff check .
+      - run: pytest
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-24.04
+    env:
+      # Same version as the local pre-commit hook. The pre-commit hook prevents leaks;
+      # this job only detects one if the hook was skipped.
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history, so every commit is scanned
+      - name: Install gitleaks (checksum verified)
+        run: |
+          file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$file" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${file}"
+          echo "${GITLEAKS_SHA256}  ${file}" | sha256sum --check
+          tar -xzf "$file" gitleaks
+      - run: ./gitleaks git --redact --verbose .

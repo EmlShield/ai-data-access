@@ -1,0 +1,25 @@
+[project]
+name = "evaluation"
+version = "0.1.0"
+description = "Evaluation of the AI layer: question sets, reference SQL, correctness and timing."
+requires-python = ">=3.13"
+dependencies = []
+
+# Install with: python -m pip install --group dev   (needs pip 25.1 or newer)
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+# E/F: pycodestyle + pyflakes, I: import order, B: likely bugs, UP: modern syntax
+select = ["E", "F", "I", "B", "UP"]
