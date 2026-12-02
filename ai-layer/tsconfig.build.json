@@ -1,0 +1,8 @@
+{
+  // Build: compiles src only, so tests never end up in dist/.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src"
+  },
+  "include": ["src"]
+}

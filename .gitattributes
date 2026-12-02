@@ -1,0 +1,2 @@
+# Store text files with LF line endings, so Windows checkouts and the Linux CI see the same files.
+* text=auto eol=lf
