@@ -1,11 +1,21 @@
 [project]
 name = "evaluation"
 version = "0.1.0"
-description = "Evaluation of the AI layer: question sets, reference SQL, correctness and timing."
+description = "Evaluation of the AI layer (question sets, reference SQL, correctness, timing) and the mock data generator."
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "psycopg[binary]==3.3.9",
+]
 
-# Install with: python -m pip install --group dev   (needs pip 25.1 or newer)
+# Install with: python -m pip install -e . --group dev   (needs pip 25.1 or newer)
+# -e installs this project itself, so "python -m mockdata" works.
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
 [dependency-groups]
 dev = [
     "pytest==9.2.0",
