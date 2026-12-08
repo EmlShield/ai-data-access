@@ -11,18 +11,15 @@
 //
 // The SQL check (allow/block, MAS-23 step 5) runs before this module; this module never decides.
 
-import { readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
 import pg from "pg";
 import Cursor from "pg-cursor";
+import { readSetting } from "./env.js";
 
-/** The most rows read from one result (memory). What the model sees is cut further, in step 7. */
+/** The most rows read from one result (memory). What the model sees is cut further (MODEL_ROW_CAP). */
 export const FETCH_CAP = 1000;
 
 /** The time limit for one query, set again by this module before every query. */
 export const STATEMENT_TIMEOUT = "10s";
-
-const ENV_FILE = new URL("../../.env", import.meta.url);
 
 export type QueryResult =
   | {
@@ -43,21 +40,12 @@ export type QueryResult =
       durationMs: number;
     };
 
-/**
- * Settings for connecting as ai_reader. Environment variables first (CI), then the .env file
- * at the top of the repo (local) - the same order as the Python side (eval/src/mockdata/load.py).
- */
+/** Settings for connecting as ai_reader (environment variables first, then .env: see env.ts). */
 export function connectionSettings(
   env: NodeJS.ProcessEnv = process.env,
-  envFile: URL | string = ENV_FILE,
+  envFile?: URL | string,
 ): pg.PoolConfig {
-  let fromFile: NodeJS.Dict<string> = {};
-  try {
-    fromFile = parseEnv(readFileSync(envFile, "utf8"));
-  } catch {
-    // No .env file: only the environment variables count (as in CI).
-  }
-  const setting = (name: string) => env[name] || fromFile[name];
+  const setting = (name: string) => readSetting(name, env, envFile);
 
   const password = setting("READER_PASSWORD");
   if (!password) {

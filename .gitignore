@@ -15,3 +15,5 @@ build/
 # Tool caches
 .pytest_cache/
 .ruff_cache/
+# Run logs from the AI layer (raw data, may hold model output)
+runs/

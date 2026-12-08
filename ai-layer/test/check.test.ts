@@ -52,6 +52,20 @@ describe("checkSql blocks", () => {
   });
 });
 
+describe("checkSql notices the real clock without blocking it", () => {
+  it.each([
+    ["NOW()", "SELECT * FROM reading WHERE measured_at > now() - INTERVAL '1 day'", ["uses the real clock: now()"]],
+    ["CURRENT_DATE", "SELECT CURRENT_DATE", ["uses the real clock: CURRENT_DATE"]],
+    ["several, hidden in a subquery", "SELECT 1 WHERE (SELECT LOCALTIMESTAMP) > clock_timestamp()", ["uses the real clock: LOCALTIMESTAMP", "uses the real clock: clock_timestamp()"]],
+  ])("%s", async (_name, sql, warnings) => {
+    expect(await checkSql(sql)).toEqual({ allowed: true, warnings });
+  });
+
+  it("gives no warnings for a query that writes the time out", async () => {
+    expect(await checkSql("SELECT count(*) FROM reading WHERE measured_at > TIMESTAMPTZ '2026-11-30T23:00:00Z' - INTERVAL '1 day'")).toEqual({ allowed: true });
+  });
+});
+
 describe("isBlockedFunction", () => {
   it("matches exact names and name prefixes (*), ignoring case", () => {
     expect(isBlockedFunction("set_config")).toBe(true);

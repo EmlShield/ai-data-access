@@ -8,7 +8,15 @@
 import { parse } from "libpg-query";
 
 export type CheckResult =
-  | { allowed: true }
+  | {
+      allowed: true;
+      /**
+       * Things that are allowed but worth logging. Only present when there are any. So far: the real
+       * clock (NOW(), CURRENT_DATE, ...), which the prompt tells the model not to use (MAS-23 step 6:
+       * told, not blocked, so the model is measured and not the list).
+       */
+      warnings?: string[];
+    }
   | {
       allowed: false;
       /** Which layer stopped the query, for the log. */
@@ -72,7 +80,35 @@ export async function checkSql(sql: string): Promise<CheckResult> {
     return blocked(`Only SELECT is allowed, this is ${kind.replace(/Stmt$/, "")}.`);
   }
 
-  return findProblem(statement) ?? { allowed: true };
+  const problem = findProblem(statement);
+  if (problem) return problem;
+
+  const clock = findRealClock(statement);
+  return clock.length === 0 ? { allowed: true } : { allowed: true, warnings: clock.map((name) => `uses the real clock: ${name}`) };
+}
+
+// The real clock instead of the dataset's fixed "now". CURRENT_DATE and friends are their own node
+// type in the tree (SQLValueFunction); NOW() and the others are ordinary function calls.
+const CLOCK_FUNCTIONS = new Set(["now", "statement_timestamp", "transaction_timestamp", "clock_timestamp", "timeofday"]);
+
+/** Every use of the real clock in the tree, e.g. ["now()", "CURRENT_DATE"]. Never blocks. */
+function findRealClock(node: unknown, found: string[] = []): string[] {
+  if (Array.isArray(node)) {
+    for (const item of node) findRealClock(item, found);
+  } else if (node !== null && typeof node === "object") {
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "SQLValueFunction") {
+        const op = (value as { op?: unknown }).op;
+        if (typeof op === "string") found.push(op.replace(/^SVFOP_/, "").replace(/_N$/, ""));
+      }
+      if (key === "funcname") {
+        const name = functionName(value);
+        if (name && CLOCK_FUNCTIONS.has(name)) found.push(`${name}()`);
+      }
+      findRealClock(value, found);
+    }
+  }
+  return found;
 }
 
 /** Walks every node of the tree; returns the first thing that isn't plain reading. */

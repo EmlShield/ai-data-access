@@ -1,10 +1,10 @@
-// Tests for the database module against the real, loaded mock database (see README).
-// Without a database they are skipped, so the other tests still run locally.
-// With REQUIRE_DB=1 (set in CI) they fail instead, so CI can't go green without the database.
+// Tests for the database module. The runQuery tests need the real, loaded mock database
+// (skipped without it, required in CI: see needs-database.ts).
 
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FETCH_CAP, connectionSettings, createPool, runQuery } from "../src/db.js";
+import { databaseProblem } from "./needs-database.js";
 
 describe("connectionSettings", () => {
   const noFile = "this-file-does-not-exist.env";
@@ -19,23 +19,7 @@ describe("connectionSettings", () => {
   });
 });
 
-async function whyNoDatabase(): Promise<string | undefined> {
-  try {
-    const pool = createPool({ ...connectionSettings(), connectionTimeoutMillis: 5000 });
-    await pool.query("SELECT 1");
-    await pool.end();
-    return undefined;
-  } catch (error) {
-    return String(error);
-  }
-}
-
-const problem = await whyNoDatabase();
-if (problem && process.env.REQUIRE_DB === "1") {
-  throw new Error(`Database required (REQUIRE_DB=1) but not reachable: ${problem}`);
-}
-
-describe.skipIf(problem !== undefined)("runQuery (real database)", () => {
+describe.skipIf(databaseProblem !== undefined)("runQuery (real database)", () => {
   // One connection, so every test also checks that nothing carries over from the query before.
   // Created in beforeAll, not here: this block also runs when the tests are skipped.
   let pool: Pool;
