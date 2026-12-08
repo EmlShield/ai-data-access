@@ -1,20 +1,35 @@
 """Settings for the mock data generator.
 
-Changing anything in this file changes the generated data. Then GENERATOR_VERSION goes up, and
-reference SQL written against the old data must be re-run (ADR-005).
+Changing anything in this file (or in dataset.json) changes the generated data. Then
+GENERATOR_VERSION goes up, and reference SQL written against the old data must be re-run (ADR-005).
 """
 
-from datetime import UTC, datetime
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
 
 GENERATOR_VERSION = "0.1.0"  # becomes 1.0.0 when the reference SQL is written against the data
 
 SEED = 20261202
 
 # The dataset's fixed clock (ADR-005 Amendment 1). All times are UTC.
-# DATASET_NOW is the one source for "now": reference SQL and the AI layer's prompt use this value,
-# never the database's NOW().
-READINGS_START = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
-DATASET_NOW = datetime(2026, 11, 30, 23, 0, tzinfo=UTC)
+# The two values live in dataset.json at the top of the repo, so the AI layer (TypeScript) reads the
+# same ones (ADR-005 Amendment 3). DATASET_NOW is "now": reference SQL and the AI layer's prompt use
+# this value, never the database's NOW().
+DATASET_FILE = Path(__file__).resolve().parents[3] / "dataset.json"
+
+
+def _utc_time(text: str) -> datetime:
+    """Reads one time from dataset.json and refuses anything that isn't UTC."""
+    value = datetime.fromisoformat(text)
+    if value.utcoffset() != timedelta(0):
+        raise ValueError(f"{DATASET_FILE.name}: {text!r} must be in UTC (end it with Z)")
+    return value
+
+
+_window = json.loads(DATASET_FILE.read_text(encoding="utf-8"))
+READINGS_START = _utc_time(_window["readings_start"])
+DATASET_NOW = _utc_time(_window["dataset_now"])
 
 # Customers with a skewed spread (ADR-005): a few large customers with 10+ buildings,
 # the rest small with 1-2 buildings.

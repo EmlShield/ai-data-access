@@ -3,6 +3,7 @@
 1. The data is identical: row counts and exact sums against fixed numbers (ADR-005).
 2. The deliberate messes are there, counted from the dataset's fixed "now".
 3. ai_reader can read, and every kind of write fails (ADR-004: the read-only user is the guarantee).
+4. ai_reader's queries are stopped after 10 seconds (basic protection, MAS-23).
 
 Without a database these tests are skipped, so the other tests still run locally.
 With REQUIRE_DB=1 (set in CI) they fail instead, so CI can't go green without the database.
@@ -147,3 +148,17 @@ def test_reader_cannot_write_even_with_read_only_mode_switched_off(reader):
     reader.execute("SET default_transaction_read_only = off")
     with pytest.raises(errors.InsufficientPrivilege):
         reader.execute("INSERT INTO customer (name) VALUES ('test')")
+
+
+# 4. ai_reader's queries have a time limit (basic protection, MAS-23)
+
+
+def test_reader_has_a_10_second_time_limit(reader):
+    assert reader.execute("SHOW statement_timeout").fetchone()[0] == "10s"
+
+
+def test_reader_slow_query_is_stopped(reader):
+    # Takes about 10 seconds: it proves the limit really stops a query,
+    # not only that the setting exists.
+    with pytest.raises(errors.QueryCanceled):
+        reader.execute("SELECT pg_sleep(11)")

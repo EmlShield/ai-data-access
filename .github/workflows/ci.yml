@@ -76,6 +76,19 @@ jobs:
         env:
           REQUIRE_DB: "1"
         run: pytest tests/test_database.py
+      # The AI layer's database module against the same database (time limit, fetch cap, L-011).
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ai-layer/.nvmrc
+          cache: npm
+          cache-dependency-path: ai-layer/package-lock.json
+      - name: AI layer database tests (must run, not skip)
+        working-directory: ai-layer
+        env:
+          REQUIRE_DB: "1"
+        run: |
+          npm ci
+          npm run test:db
       - name: Database log (only if something failed)
         if: failure()
         run: docker compose logs db
