@@ -5,24 +5,20 @@
 3. ai_reader can read, and every kind of write fails (ADR-004: the read-only user is the guarantee).
 4. ai_reader's queries are stopped after 10 seconds (basic protection, MAS-23).
 
-Without a database these tests are skipped, so the other tests still run locally.
-With REQUIRE_DB=1 (set in CI) they fail instead, so CI can't go green without the database.
+The connections (owner, reader) and the skip/fail rule without a database are in conftest.py.
 """
 
-import os
 from decimal import Decimal
-from functools import cache
 
-import psycopg
 import pytest
 from psycopg import errors
 
 from mockdata import config
-from mockdata.load import connection_settings
 
-# Fixed numbers from generator 0.1.0 (measured 2026-12-03). If the generator changes, these tests
-# fail: then raise GENERATOR_VERSION, update the numbers, and re-run the reference SQL (ADR-005).
-EXPECTED_VERSION = "0.1.0"
+# Fixed numbers from generator 1.0.0 (measured 2026-12-03 as 0.1.0; same data). If the generator
+# changes, these tests fail: then raise GENERATOR_VERSION, update the numbers, and re-run the
+# reference SQL (ADR-005).
+EXPECTED_VERSION = "1.0.0"
 EXPECTED_ROWS = {
     "customer": 20,
     "building": 47,
@@ -39,38 +35,6 @@ EXPECTED_READING_SUMS = (
 EXPECTED_OFFLINE = 30
 EXPECTED_ONLINE_BUT_SILENT = 31
 EXPECTED_NEVER_RENOVATED = 22
-
-
-@cache
-def _why_no_database() -> str | None:
-    """Tries to connect once per test run, so a missing database doesn't make every test wait."""
-    try:
-        with psycopg.connect(**connection_settings("db_owner"), connect_timeout=5):
-            return None
-    except (psycopg.OperationalError, SystemExit) as error:
-        return str(error)
-
-
-def _connect(user: str) -> psycopg.Connection:
-    problem = _why_no_database()
-    if problem and os.environ.get("REQUIRE_DB") == "1":
-        pytest.fail(f"Database required (REQUIRE_DB=1) but not reachable: {problem}")
-    if problem:
-        pytest.skip(f"No database (start it with docker compose, see README): {problem}")
-    return psycopg.connect(**connection_settings(user), autocommit=True)
-
-
-@pytest.fixture(scope="module")
-def owner():
-    with _connect("db_owner") as conn:
-        yield conn
-
-
-@pytest.fixture
-def reader():
-    # A new connection per test, so one failed write can't affect the next test.
-    with _connect("ai_reader") as conn:
-        yield conn
 
 
 # 1. The data is identical

@@ -144,9 +144,9 @@ ruff check .
 pytest
 ```
 
-The tests in `tests/test_database.py` check the loaded database (steps 2 and 4 above). Without a
-running database they are skipped, and pytest says so. Set `REQUIRE_DB=1` to make them fail instead
-(CI does this).
+The tests in `tests/test_database.py` and the database part of `tests/test_dev_set.py` check the
+loaded database (steps 2 and 4 above). Without a running database they are skipped, and pytest says
+so. Set `REQUIRE_DB=1` to make them fail instead (CI does this).
 
 **AI layer** (TypeScript):
 
@@ -161,6 +161,22 @@ npm run build
 
 The AI layer's tests use a fake model, so they spend no tokens. The tests that need the database
 (`npm run test:db`) are skipped without it; `REQUIRE_DB=1` makes them fail instead (CI does this).
+
+## Development questions and reference SQL
+
+`eval/dev_set/questions.toml` holds 16 test questions (in Danish, like the real users') for tuning
+the AI layer. Each question names the customer asking and has one or more reference queries; their
+results define the correct answer. The rules for what counts as a correct answer are at the top of
+the file.
+
+Run all reference queries (from `eval/` with the venv active and the database loaded):
+
+```sh
+python -m evaluation.reference
+```
+
+It connects as `ai_reader`, so every reference query works with the same rights and time limit as
+the model's, and saves the results to `eval/dev_set/reference_results.json`.
 
 ## The mock database
 

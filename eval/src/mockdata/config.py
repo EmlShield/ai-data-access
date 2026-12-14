@@ -8,7 +8,7 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
-GENERATOR_VERSION = "0.1.0"  # becomes 1.0.0 when the reference SQL is written against the data
+GENERATOR_VERSION = "1.0.0"  # 1.0.0: the reference SQL (eval/dev_set/) is written against this data
 
 SEED = 20261202
 

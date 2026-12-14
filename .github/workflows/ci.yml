@@ -75,7 +75,7 @@ jobs:
         working-directory: eval
         env:
           REQUIRE_DB: "1"
-        run: pytest tests/test_database.py
+        run: pytest tests/test_database.py tests/test_dev_set.py
       # The AI layer's database module against the same database (time limit, fetch cap, L-011).
       - uses: actions/setup-node@v7
         with:
