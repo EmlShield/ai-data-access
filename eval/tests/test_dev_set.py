@@ -1,0 +1,81 @@
+"""Tests for the development question set and its reference SQL (eval/dev_set/).
+
+1. The question file is complete, and every query follows the rules (fixed "now", customer filter).
+2. The saved results match the question file (catches a query edited without re-running it).
+3. With the database: every reference query runs as ai_reader and gives exactly the saved results.
+   This also shows it stays under ai_reader's 10-second limit, and that the data hasn't changed.
+"""
+
+import json
+import re
+
+import pytest
+
+from evaluation.dev_set import load_questions
+from evaluation.reference import RESULTS_FILE, to_json_value
+
+QUESTIONS = load_questions()
+QUERIES = [(q, name, sql) for q in QUESTIONS for name, sql in q.reference.items()]
+QUERY_IDS = [f"{q.id}-{name}" for q, name, _ in QUERIES]
+
+# The real clock: the reference SQL must use the dataset's fixed "now" instead.
+REAL_CLOCK = re.compile(
+    r"\b(now|current_date|current_time|current_timestamp|localtime|localtimestamp"
+    r"|clock_timestamp|statement_timestamp|transaction_timestamp)\b",
+    re.IGNORECASE,
+)
+# Question 14 asks about all buildings in general, so it has no customer filter on purpose.
+NO_CUSTOMER_FILTER = {"14"}
+
+
+def saved_results() -> dict:
+    return json.loads(RESULTS_FILE.read_text(encoding="utf-8"))
+
+
+# 1. The question file
+
+
+def test_sixteen_questions_with_unique_ids():
+    ids = [q.id for q in QUESTIONS]
+    assert len(ids) == 16
+    assert len(set(ids)) == len(ids)
+
+
+@pytest.mark.parametrize("question", QUESTIONS, ids=[q.id for q in QUESTIONS])
+def test_every_question_has_reference_sql(question):
+    assert question.reference
+    assert all(sql for sql in question.reference.values())
+
+
+@pytest.mark.parametrize(("question", "name", "sql"), QUERIES, ids=QUERY_IDS)
+def test_query_uses_the_fixed_now(question, name, sql):
+    assert not REAL_CLOCK.search(sql)
+
+
+@pytest.mark.parametrize(("question", "name", "sql"), QUERIES, ids=QUERY_IDS)
+def test_query_is_limited_to_the_asking_customer(question, name, sql):
+    if question.id in NO_CUSTOMER_FILTER:
+        pytest.skip("compares across all buildings on purpose")
+    assert re.search(rf"\bcustomer_id = {question.customer}\b", sql)
+
+
+# 2. The saved results
+
+
+def test_saved_results_match_the_question_file():
+    saved = saved_results()["questions"]
+    assert {qid: set(q["queries"]) for qid, q in saved.items()} == {
+        q.id: set(q.reference) for q in QUESTIONS
+    }
+
+
+# 3. With the database
+
+
+@pytest.mark.parametrize(("question", "name", "sql"), QUERIES, ids=QUERY_IDS)
+def test_query_gives_the_saved_results(reader, question, name, sql):
+    cur = reader.execute(sql)
+    rows = [[to_json_value(value) for value in row] for row in cur.fetchall()]
+    expected = saved_results()["questions"][question.id]["queries"][name]
+    assert [column.name for column in cur.description] == expected["columns"]
+    assert rows == expected["rows"]
