@@ -59,7 +59,8 @@ def run_reference(conn: psycopg.Connection) -> dict[str, Any]:
 def to_text(value: Any, indent: int = 0) -> str:
     """JSON with one table row per line, so the file stays readable and diffs show changed rows."""
     pad = "  " * indent
-    if isinstance(value, dict):
+    # An empty dict (a question with no reference queries) falls through and is written as {}.
+    if isinstance(value, dict) and value:
         items = [
             f"{pad}  {json.dumps(key)}: {to_text(item, indent + 1)}" for key, item in value.items()
         ]

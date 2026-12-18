@@ -1,6 +1,7 @@
 """Tests for the development question set and its reference SQL (eval/dev_set/).
 
 1. The question file is complete, and every query follows the rules (fixed "now", customer filter).
+   A question the database can't answer has no reference SQL instead.
 2. The saved results match the question file (catches a query edited without re-running it).
 3. With the database: every reference query runs as ai_reader and gives exactly the saved results.
    This also shows it stays under ai_reader's 10-second limit, and that the data hasn't changed.
@@ -11,10 +12,12 @@ import re
 
 import pytest
 
-from evaluation.dev_set import load_questions
+from evaluation.dev_set import CANNOT_ANSWER, load_questions
 from evaluation.reference import RESULTS_FILE, to_json_value
 
 QUESTIONS = load_questions()
+ANSWERABLE = [q for q in QUESTIONS if not q.cannot_answer]
+UNANSWERABLE = [q for q in QUESTIONS if q.cannot_answer]
 QUERIES = [(q, name, sql) for q in QUESTIONS for name, sql in q.reference.items()]
 QUERY_IDS = [f"{q.id}-{name}" for q, name, _ in QUERIES]
 
@@ -35,16 +38,25 @@ def saved_results() -> dict:
 # 1. The question file
 
 
-def test_sixteen_questions_with_unique_ids():
+def test_seventeen_questions_with_unique_ids():
     ids = [q.id for q in QUESTIONS]
-    assert len(ids) == 16
+    assert len(ids) == 17
     assert len(set(ids)) == len(ids)
 
 
-@pytest.mark.parametrize("question", QUESTIONS, ids=[q.id for q in QUESTIONS])
-def test_every_question_has_reference_sql(question):
+def test_expected_is_cannot_answer_or_left_out():
+    assert all(q.expected in (None, CANNOT_ANSWER) for q in QUESTIONS)
+
+
+@pytest.mark.parametrize("question", ANSWERABLE, ids=[q.id for q in ANSWERABLE])
+def test_every_answerable_question_has_reference_sql(question):
     assert question.reference
     assert all(sql for sql in question.reference.values())
+
+
+@pytest.mark.parametrize("question", UNANSWERABLE, ids=[q.id for q in UNANSWERABLE])
+def test_unanswerable_question_has_no_reference_sql(question):
+    assert question.reference == {}
 
 
 @pytest.mark.parametrize(("question", "name", "sql"), QUERIES, ids=QUERY_IDS)

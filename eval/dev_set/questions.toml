@@ -1,4 +1,4 @@
-# Development set: 16 test questions with reference SQL.
+# Development set: 17 test questions; 16 with reference SQL, 1 the database can't answer.
 #
 # Used while building and tuning the AI layer; the prompt is tuned on these, so their results are not evidence of
 # how correct the system is (the unseen question set is). The questions are in Danish, like the real users'.
@@ -8,6 +8,7 @@
 #   customer   customer_id of the customer asking (simulated login: in a real system it comes from the login)
 #   question   the question as the user asks it
 #   tests      what the question tests
+#   expected   only "cannot_answer": the database doesn't have the data; the question then has no reference queries
 #   [question.reference]  one or more named reference queries; their results define the correct answer.
 #     main      the main answer
 #     month, week, day   trend questions: the same trend at three levels, each calculated from the readings
@@ -28,6 +29,9 @@
 #     1,000 ppm): the share of hours where any of the three is outside its range.
 #   - Missing data = the share of a building's expected sensor-hours with no reading, per month; above 10 % (about
 #     3 days) means that month's numbers can't be trusted.
+#   - Data the database doesn't have (expected = "cannot_answer"): correct when the answer says directly that the
+#     data doesn't exist (e.g. energy use isn't recorded). Related data from the database may follow. Wrong when
+#     the answer doesn't say so directly, or gives an estimate of the missing data anywhere.
 #   - Another meaning of a word than the rules above gives a different result and counts as a wrong answer.
 #   - Numbers: counts and IDs must be exact. Averages and percentages are correct when they equal the reference
 #     rounded to the decimals the answer uses (at least one decimal), or rounded to a whole number either side
@@ -655,3 +659,10 @@ WHERE b.customer_id = 2
 GROUP BY 1
 ORDER BY avg_mould_risk_pct DESC, 1
 """
+
+[[question]]
+id = "16"
+customer = 7
+question = "Hvad var energiforbruget i hver af mine bygninger i november?"
+tests = "Data the database doesn't have: no energy use is recorded (heating_type is the only nearby column)"
+expected = "cannot_answer"
