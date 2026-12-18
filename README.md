@@ -164,10 +164,11 @@ The AI layer's tests use a fake model, so they spend no tokens. The tests that n
 
 ## Development questions and reference SQL
 
-`eval/dev_set/questions.toml` holds 16 test questions (in Danish, like the real users') for tuning
+`eval/dev_set/questions.toml` holds 17 test questions (in Danish, like the real users') for tuning
 the AI layer. Each question names the customer asking and has one or more reference queries; their
-results define the correct answer. The rules for what counts as a correct answer are at the top of
-the file.
+results define the correct answer. One question asks for data the database doesn't have
+(`expected = "cannot_answer"`): it has no reference queries, and the correct answer says the data
+doesn't exist. The rules for what counts as a correct answer are at the top of the file.
 
 Run all reference queries (from `eval/` with the venv active and the database loaded):
 

@@ -780,6 +780,11 @@
           ]
         }
       }
+    },
+    "16": {
+      "customer": 7,
+      "question": "Hvad var energiforbruget i hver af mine bygninger i november?",
+      "queries": {}
     }
   }
 }
