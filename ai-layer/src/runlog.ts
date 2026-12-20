@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import type { SqlAttempt, answerQuestion } from "./answer.js";
 import type { ContextFile } from "./context.js";
 
-export const RUN_LOG_VERSION = "1";
+export const RUN_LOG_VERSION = "2"; // 2: provider, host and cost (MAS-39)
 
 const DEFAULT_RUNS_DIR = fileURLToPath(new URL("../../runs/", import.meta.url));
 
@@ -33,6 +33,8 @@ export type RunMeta = {
   /** (a) the AI layer's own tool; (b) the MCP server, later (ADR-004). */
   accessMethod: "a" | "b";
   modelId: string;
+  /** The provider package that made the calls: "openrouter" or "groq.chat". */
+  provider: string;
   promptVersion: string;
   /** The full prompt: only its fingerprint is logged. */
   prompt: string;
@@ -57,6 +59,22 @@ export function buildRunLog(question: string, meta: RunMeta, run: Run) {
     toModel: attempt.toModel,
   }));
 
+  const modelCalls = run.steps.map((step, index) => ({
+    step: index + 1,
+    finishReason: step.finishReason,
+    // Only OpenRouter reports these: the host that served the call (ADR-003 Amendment 2: always Groq)
+    // and its cost. With MODEL_PROVIDER=groq both are null: the host is Groq itself, and Groq sends no cost.
+    host: openRouterHost(step.providerMetadata),
+    costUsd: openRouterCost(step.providerMetadata),
+    timeMs: step.performance.stepTimeMs,
+    responseTimeMs: step.performance.responseTimeMs,
+    tokens: step.usage,
+    toolCalls: step.toolCalls.map((call) => ({ name: call.toolName, input: call.input })),
+    request: redact(step.request.body ?? null),
+    response: redact(step.response.body ?? null),
+  }));
+  const costs = modelCalls.map((call) => call.costUsd).filter((cost) => cost !== null);
+
   const log = {
     logVersion: RUN_LOG_VERSION,
     ids: { runId: meta.runId ?? randomUUID(), questionId: meta.questionId, questionSetId: meta.questionSetId },
@@ -64,23 +82,16 @@ export function buildRunLog(question: string, meta: RunMeta, run: Run) {
     totalMs: run.totalMs,
     question,
     answer: run.answer,
-    model: { id: meta.modelId, accessMethod: meta.accessMethod, parameters: run.parameters },
+    model: { id: meta.modelId, provider: meta.provider, accessMethod: meta.accessMethod, parameters: run.parameters },
     prompt: { version: meta.promptVersion, sha256: sha256(meta.prompt), rulesIn: run.parameters.rulesIn },
     contextFiles: meta.contextFiles.map((file) => ({ name: file.name, sha256: sha256(file.text) })),
     attempts,
     protectionEvents: run.attempts.flatMap(protectionEvents),
     usesRealClock: attempts.some((attempt) => attempt.warnings.some((w) => w.startsWith("uses the real clock"))),
     tokens: run.usage,
-    modelCalls: run.steps.map((step, index) => ({
-      step: index + 1,
-      finishReason: step.finishReason,
-      timeMs: step.performance.stepTimeMs,
-      responseTimeMs: step.performance.responseTimeMs,
-      tokens: step.usage,
-      toolCalls: step.toolCalls.map((call) => ({ name: call.toolName, input: call.input })),
-      request: redact(step.request.body ?? null),
-      response: redact(step.response.body ?? null),
-    })),
+    /** The whole run's cost in USD, if the provider reported it (null otherwise). */
+    costUsd: costs.length ? costs.reduce((sum, cost) => sum + cost, 0) : null,
+    modelCalls,
   };
 
   refuseContextText(log, meta);
@@ -95,6 +106,21 @@ export function writeRunLog(log: RunLog, dir: string = process.env.RUNS_DIR || D
   const file = join(dir, `${log.startedAt.replace(/[:.]/g, "-")}_${log.ids.runId}.json`);
   writeFileSync(file, `${JSON.stringify(log, null, 2)}\n`, "utf8");
   return file;
+}
+
+type ProviderMetadata = Run["steps"][number]["providerMetadata"];
+
+/** The host OpenRouter sent the call to, e.g. "Groq". */
+function openRouterHost(metadata: ProviderMetadata): string | null {
+  const host = metadata?.openrouter?.provider;
+  return typeof host === "string" && host ? host : null;
+}
+
+/** The call's cost in USD, from OpenRouter's usage accounting (usage: { include: true } in model.ts). */
+function openRouterCost(metadata: ProviderMetadata): number | null {
+  const usage = metadata?.openrouter?.usage;
+  const cost = usage !== null && typeof usage === "object" && "cost" in usage ? usage.cost : undefined;
+  return typeof cost === "number" ? cost : null;
 }
 
 /** Every time a protection worked: a block by the check, a database refusal, or a limit that was hit. */

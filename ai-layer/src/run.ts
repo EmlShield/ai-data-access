@@ -33,6 +33,7 @@ export function createAsk({ pool, model, writeLog = writeRunLog }: {
       questionSetId: ids.questionSetId ?? "adhoc",
       accessMethod: "a",
       modelId: MODEL_ID,
+      provider: typeof model === "string" ? model : model.provider,
       promptVersion: PROMPT_VERSION,
       prompt,
       contextFiles,

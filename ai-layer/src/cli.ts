@@ -3,7 +3,7 @@
 
 import { parseArgs } from "node:util";
 import { createPool } from "./db.js";
-import { groqModel } from "./model.js";
+import { createModel } from "./model.js";
 import { createAsk } from "./run.js";
 
 const { values, positionals } = parseArgs({
@@ -18,7 +18,7 @@ if (!question) {
 
 const pool = createPool();
 try {
-  const ask = createAsk({ pool, model: groqModel() });
+  const ask = createAsk({ pool, model: createModel() });
   const { log, file } = await ask(question, { questionId: values.id, questionSetId: values.set });
 
   console.log(`\n${log.answer}\n`);

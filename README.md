@@ -83,9 +83,16 @@ cd ai-layer
 npm ci
 ```
 
-**6. A Groq API key.** The model is `openai/gpt-oss-20b` on [Groq](https://console.groq.com) (the free
-tier is enough to try it). Put your key in `.env` as `GROQ_API_KEY=...`. Only the question, the prompt
-(rules, the mock schema and the context file) and the query results are sent to Groq.
+**6. An API key: OpenRouter or Groq.** The model is `openai/gpt-oss-20b`, always served by
+[Groq](https://console.groq.com). Choose how to reach it with `MODEL_PROVIDER` in `.env`:
+
+- `openrouter` (default, used for the evaluation): through [OpenRouter](https://openrouter.ai), pinned to
+  Groq as the only host, with no fallbacks and zero data retention only. Put your key in `.env` as
+  `OPENROUTER_API_KEY=...` (it needs credits).
+- `groq`: Groq directly. The free tier is enough to try it. Put your key in `.env` as `GROQ_API_KEY=...`.
+
+Only the question, the prompt (rules, the mock schema and the context file) and the query results are
+sent, to OpenRouter and Groq or to Groq alone.
 
 ## Ask a question
 
@@ -129,7 +136,8 @@ The answer comes back with the run ID; the full run log is written to `runs/`.
    1,000 rows are read. The model sees at most 50 rows of a result.
 5. **Run log** (`runlog.ts`): one JSON file per question with the question and answer, every SQL
    attempt and result, every protection event and the layer that caught it, each model call (request
-   and response), tokens, times, parameters and IDs. The prompt is stored only as a SHA-256 fingerprint,
+   and response), tokens, times, parameters and IDs, the provider, and, through OpenRouter, the host that
+   served each call and its cost. The prompt is stored only as a SHA-256 fingerprint,
    so context files never end up in a log.
 
 The protection is layered: the SQL check is a filter; the read-only user, `SET LOCAL` and `ROLLBACK`

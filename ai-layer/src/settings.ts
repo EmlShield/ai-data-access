@@ -7,7 +7,7 @@ export const MAX_ATTEMPTS = 3;
 /** The most rows the model sees from one result (tokens). db.ts reads at most 1,000 (FETCH_CAP). */
 export const MODEL_ROW_CAP = 50;
 
-/** The model on Groq (ADR-003). */
+/** The model (ADR-003). The same id on Groq and on OpenRouter. */
 export const MODEL_ID = "openai/gpt-oss-20b";
 
 export type ModelParameters = {
