@@ -144,7 +144,10 @@ describe("answerQuestion", () => {
 
     const call = model.doGenerateCalls[0];
     expect(call).toMatchObject({ temperature: 1, topP: 1, maxOutputTokens: 4096, seed: undefined });
-    expect(call?.providerOptions).toEqual({ groq: { reasoningEffort: "medium", parallelToolCalls: false } });
+    expect(call?.providerOptions).toEqual({
+      groq: { reasoningEffort: "medium", parallelToolCalls: false },
+      openrouter: { reasoning: { effort: "medium" }, parallel_tool_calls: false },
+    });
   });
 
   it.each(["system", "user"] as const)("puts the rules in the %s message when told to", async (rulesIn) => {

@@ -40,6 +40,7 @@ const meta: RunMeta = {
   questionSetId: "dev",
   accessMethod: "a",
   modelId: "openai/gpt-oss-20b",
+  provider: "openrouter",
   promptVersion: "1",
   prompt,
   contextFiles: [{ name: "notes.md", text: contextText }],
@@ -75,6 +76,15 @@ describe("buildRunLog", () => {
     expect(typeof log.modelCalls[0]?.timeMs).toBe("number");
     expect(log.prompt.version).toBe("1");
     expect(log.contextFiles).toEqual([{ name: "notes.md", sha256: sha256(contextText) }]); // 12. context files
+  });
+
+  it("logs host and cost as null, not 0, when the provider doesn't report them (Groq directly)", async () => {
+    const run = await runWith([answer("47 buildings.")]);
+    const log = buildRunLog("How many buildings?", { ...meta, provider: "groq.chat" }, run);
+
+    expect(log.model.provider).toBe("groq.chat");
+    expect(log.modelCalls[0]).toMatchObject({ host: null, costUsd: null });
+    expect(log.costUsd).toBeNull();
   });
 
   it("replaces the prompt with its fingerprint and never contains the context file's text", async () => {

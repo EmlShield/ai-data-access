@@ -100,8 +100,14 @@ export async function answerQuestion({ question, prompt, model, runSql, paramete
     seed: parameters.seed,
     // Keep the exact request and response of every model call, for the run log (ADR-004 logging check).
     include: { requestBody: true, responseBody: true },
+    // The same parameters for each provider, in its own format; each provider reads only its own key.
+    // OpenRouter copies its entry into the request as is, so it uses the API's names (snake_case).
     providerOptions: {
       groq: { reasoningEffort: parameters.reasoningEffort, parallelToolCalls: parameters.parallelToolCalls },
+      openrouter: {
+        reasoning: { effort: parameters.reasoningEffort },
+        parallel_tool_calls: parameters.parallelToolCalls,
+      },
     },
   });
 
