@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { answerQuestion } from "../src/answer.js";
 import type { QueryResult } from "../src/db.js";
 import { type RunMeta, buildRunLog, sha256, writeRunLog } from "../src/runlog.js";
+import { DEFAULT_PARAMETERS } from "../src/settings.js";
 
 const contextText = "Mould risk above 70 % counts as high risk in these notes.";
 const prompt = `RULES. Now is 2026-11-30T23:00:00Z.\n\n--- notes.md ---\n${contextText}`;
@@ -63,7 +64,7 @@ describe("buildRunLog", () => {
     expect(log.answer).toBe("47 buildings.");
     expect(log.attempts[0]).toMatchObject({ attempt: 1, sql: "SELECT count(*) AS n FROM building" }); // 2. every SQL query
     expect(log.attempts[0]?.result).toMatchObject({ ok: true, rows: [{ n: "47" }] }); // 3. the results
-    expect(log.attempts[0]?.toModel).toBe('1 rows.\n["n"]\n["47"]'); // 4. the fixed format the model got
+    expect(log.attempts[0]?.toModel).toBe('1 rows.\n["n"]\n["47"]'); // the text the model got (4. the fixed format for claims: MAS-33)
     expect(log.model.parameters).toMatchObject({ temperature: 1, reasoningEffort: "medium" }); // 5. parameters
     expect(log.model.accessMethod).toBe("a"); // 6. access method + each model call, in order
     expect(log.modelCalls.map((c) => [c.step, c.finishReason])).toEqual([[1, "tool-calls"], [2, "stop"]]);
@@ -116,6 +117,22 @@ describe("buildRunLog", () => {
       { attempt: 1, layer: "check", what: "Only SELECT is allowed, this is Delete." },
       { attempt: 2, layer: "database", what: "57014 time limit (statement_timeout)" },
       { attempt: null, layer: "model loop", what: "refused_no_attempts_left" },
+    ]);
+  });
+
+  it("lists the fetch cap and a refused query after rows as protection events", async () => {
+    // The first query hits the fetch cap (one row stands in for the 1,000); with queryAgainAfterRows: false
+    // the model loop refuses the second, because the model already has rows.
+    const model = new MockLanguageModelV4({ doGenerate: [sql("SELECT * FROM reading", "1"), sql("SELECT 2", "2"), answer("ok")] });
+    const cutOff: QueryResult = { ok: true, columns: ["n"], rows: [{ n: "1" }], cutOff: true, durationMs: 1 };
+    const parameters = { ...DEFAULT_PARAMETERS, queryAgainAfterRows: false };
+    const run = await answerQuestion({ question: "q", prompt, model, runSql: async () => cutOff, parameters });
+    const log = buildRunLog("q", meta, run);
+
+    expect(log.attempts.map((a) => a.outcome)).toEqual(["rows", "refused_have_rows"]);
+    expect(log.protectionEvents).toEqual([
+      { attempt: 1, layer: "database module", what: "fetch cap: more than 1,000 rows, cut off" },
+      { attempt: null, layer: "model loop", what: "refused_have_rows" },
     ]);
   });
 
