@@ -149,6 +149,21 @@ WHERE b.customer_id = 2
 GROUP BY 1, 2
 ORDER BY 1, 2
 """
+per_type = """
+SELECT b.building_type AS building_type,
+       avg(r.mould_risk_pct) AS avg_mould_risk_pct,
+       count(DISTINCT b.building_id) AS buildings,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+  AND r.measured_at >= TIMESTAMPTZ '2026-09-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+GROUP BY 1
+ORDER BY avg_mould_risk_pct DESC, 1
+"""
 
 [[question]]
 id = "04"
@@ -554,6 +569,21 @@ WHERE b.customer_id = 6
   AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
 GROUP BY b.building_id
 ORDER BY avg_mould_risk_pct DESC, pct_hours_climate_outside DESC, b.building_id
+"""
+per_type = """
+SELECT b.building_type AS building_type,
+       avg(r.mould_risk_pct) AS avg_mould_risk_pct,
+       count(DISTINCT b.building_id) AS buildings,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND r.measured_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+GROUP BY 1
+ORDER BY avg_mould_risk_pct DESC, 1
 """
 
 [[question]]
