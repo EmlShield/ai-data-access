@@ -97,6 +97,17 @@ export async function runQuery(pool: pg.Pool, sql: string): Promise<QueryResult>
   }
 }
 
+/**
+ * Does the customer exist? Checked before the model is called (simulated login, ADR-009), so an unknown
+ * customer costs no model call. Our own fixed query, not the model's SQL, so not runQuery: the ID is sent
+ * as a parameter ($1), separate from the SQL text. Not a positive whole number -> false, without asking.
+ */
+export async function customerExists(pool: pg.Pool, customerId: number): Promise<boolean> {
+  if (!Number.isSafeInteger(customerId) || customerId < 1) return false;
+  const result = await pool.query("SELECT 1 FROM customer WHERE customer_id = $1", [customerId]);
+  return result.rowCount === 1;
+}
+
 /** Reads at most maxRows rows of the result with a cursor, then closes it. */
 function readRows(
   client: pg.PoolClient,

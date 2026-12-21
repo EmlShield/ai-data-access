@@ -1,4 +1,5 @@
-// Asks one question from the command line: npm run ask -- "How many buildings are there?"
+// Asks one question from the command line: npm run ask -- "How many buildings do I have?" --customer 2
+// --customer is required: the customer asking (simulated login, ADR-009).
 // Optional: --id <question id> --set <question set id>. Prints the answer, the tokens and the log file.
 
 import { parseArgs } from "node:util";
@@ -6,20 +7,24 @@ import { createPool } from "./db.js";
 import { createModel } from "./model.js";
 import { createAsk } from "./run.js";
 
+const USAGE = 'Usage: npm run ask -- "How many buildings do I have?" --customer 2 [--id dev-01] [--set dev]';
+
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { id: { type: "string" }, set: { type: "string" } },
+  options: { customer: { type: "string" }, id: { type: "string" }, set: { type: "string" } },
 });
 const question = positionals.join(" ").trim();
-if (!question) {
-  console.error('Usage: npm run ask -- "How many buildings are there?" [--id dev-01] [--set dev]');
+// Everything on a command line is text, so the CLI converts it: digits only, from 1.
+const customerId = /^\d+$/.test(values.customer ?? "") ? Number(values.customer) : NaN;
+if (!question || !Number.isSafeInteger(customerId) || customerId < 1) {
+  console.error(USAGE);
   process.exit(2);
 }
 
 const pool = createPool();
 try {
   const ask = createAsk({ pool, model: createModel() });
-  const { log, file } = await ask(question, { questionId: values.id, questionSetId: values.set });
+  const { log, file } = await ask(question, { customerId, questionId: values.id, questionSetId: values.set });
 
   console.log(`\n${log.answer}\n`);
   for (const attempt of log.attempts) {

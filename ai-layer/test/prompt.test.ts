@@ -46,6 +46,7 @@ describe("loadContextFiles", () => {
 
 describe("buildSystemPrompt", () => {
   const prompt = buildSystemPrompt({
+    customerId: 15,
     window: loadDatasetWindow(),
     schema: "Table building:\n  building_id integer NOT NULL",
     contextFiles: [{ name: "notes.md", text: "Mould risk above 70 % is high." }],
@@ -54,6 +55,12 @@ describe("buildSystemPrompt", () => {
   it("gives the dataset's fixed now and forbids the real clock", () => {
     expect(prompt).toContain('"Now" is 2026-11-30T23:00:00.000Z');
     expect(prompt).toMatch(/Never use NOW\(\), CURRENT_DATE/);
+  });
+
+  it("names the customer asking, the filter and the comparison exception (ADR-009)", () => {
+    expect(prompt).toContain("You answer for customer 15 (customer.customer_id = 15)");
+    expect(prompt).toContain("every query must be limited to customer_id = 15");
+    expect(prompt).toMatch(/Exception: when the question compares this customer's buildings with similar buildings/);
   });
 
   it("contains the schema and the context files with their names", () => {

@@ -3,7 +3,7 @@
 
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { FETCH_CAP, connectionSettings, createPool, runQuery } from "../src/db.js";
+import { FETCH_CAP, connectionSettings, createPool, customerExists, runQuery } from "../src/db.js";
 import { databaseProblem } from "./needs-database.js";
 
 describe("connectionSettings", () => {
@@ -80,5 +80,25 @@ describe.skipIf(databaseProblem !== undefined)("runQuery (real database)", () =>
       const { rows } = await pool.query("SHOW statement_timeout");
       expect(rows).toEqual([{ statement_timeout: "10s" }]);
     });
+  });
+});
+
+describe.skipIf(databaseProblem !== undefined)("customerExists (real database)", () => {
+  let pool: Pool;
+  beforeAll(() => {
+    pool = createPool({ ...connectionSettings(), max: 1 });
+  });
+  afterAll(() => pool?.end());
+
+  it("finds a customer in the mock data", async () => {
+    expect(await customerExists(pool, 2)).toBe(true);
+  });
+
+  it("doesn't find a customer that isn't there", async () => {
+    expect(await customerExists(pool, 999)).toBe(false);
+  });
+
+  it.each([0, -1, 1.5])("answers false for %s without asking the database", async (id) => {
+    expect(await customerExists(pool, id)).toBe(false);
   });
 });

@@ -99,11 +99,13 @@ sent, to OpenRouter and Groq or to Groq alone.
 From `ai-layer/`, with the database running and the mock data loaded:
 
 ```sh
-npm run ask -- "How many sensors look online but have been silent for 3 days or more?"
+npm run ask -- "How many of my sensors look online but have been silent for 3 days or more?" --customer 2
 ```
 
+`--customer <id>` is required: the customer asking (a simulated login, see "How the AI layer works").
 It prints the answer, each SQL attempt, the tokens used and the path of the run log. Optional:
-`--id <question id> --set <question set id>`, which go into the run log.
+`--id <question id> --set <question set id>`, which go into the run log. A missing or invalid customer
+prints the usage (exit code 2); a customer that doesn't exist prints `Failed: Unknown customer: <id>`.
 
 Or as an HTTP service (port 3000, or `PORT`):
 
@@ -114,27 +116,34 @@ npm start
 
 ```sh
 curl -X POST http://localhost:3000/ask -H "content-type: application/json" \
-  -d '{"question": "How many buildings are there?"}'
+  -d '{"question": "How many buildings do I have?", "customerId": 2}'
 ```
 
-The answer comes back with the run ID; the full run log is written to `runs/`.
+The answer comes back with the run ID; the full run log is written to `runs/`. `customerId` must be a
+JSON number from 1: missing or invalid gives 400, a customer that doesn't exist gives 404.
 
 ## How the AI layer works
 
-1. **Prompt** (`ai-layer/src/prompt.ts`): the rules, the dataset's fixed "now" from `dataset.json`,
+1. **Customer** (`run.ts`): every question carries the customer asking (`customerId`), a simulated
+   login: in a real system it would come from the login. The AI layer checks that the customer exists
+   before the model is called, and the prompt tells the model to use only that customer's data, except
+   when the question compares the customer's buildings with similar buildings. **Limitation:** nothing in
+   the database enforces this. The model adds the customer filter itself, so a query without it can
+   read other customers' data. A real system needs row-level security in PostgreSQL on top.
+2. **Prompt** (`ai-layer/src/prompt.ts`): the rules, the dataset's fixed "now" from `dataset.json`,
    the schema read live from the database, and the context files (`context-sample/`, or the folder in
    `CONTEXT_DIR`). `PROMPT_VERSION` goes up whenever the text changes.
-2. **Model loop** (`answer.ts`): the model gets one tool, `run_sql`. At most 3 attempts per question.
+3. **Model loop** (`answer.ts`): the model gets one tool, `run_sql`. At most 3 attempts per question.
    Starting parameters are in `settings.ts`.
-3. **SQL check** (`check.ts`): PostgreSQL's own parser (`libpg-query`) reads the SQL; the check allows
+4. **SQL check** (`check.ts`): PostgreSQL's own parser (`libpg-query`) reads the SQL; the check allows
    exactly one SELECT and walks the whole tree to block writes (also hidden in `WITH`), `SELECT INTO`,
    `FOR UPDATE` and a blocklist of functions (e.g. `set_config`). It notices, without blocking, when
    the model uses the real clock (`NOW()`, `CURRENT_DATE`, ...). A block goes back to the model as a
    message, so it can try again.
-4. **Database** (`db.ts`): connects as the read-only user `ai_reader`. Every query runs as
+5. **Database** (`db.ts`): connects as the read-only user `ai_reader`. Every query runs as
    `BEGIN` → `SET LOCAL statement_timeout = '10s'` → the SQL, unchanged → `ROLLBACK`, and at most
    1,000 rows are read. The model sees at most 50 rows of a result.
-5. **Run log** (`runlog.ts`): one JSON file per question with the question and answer, every SQL
+6. **Run log** (`runlog.ts`): one JSON file per question with the question and answer, every SQL
    attempt and result, every protection event and the layer that caught it, each model call (request
    and response), tokens, times, parameters and IDs, the provider, and, through OpenRouter, the host that
    served each call and its cost. The prompt is stored only as a SHA-256 fingerprint,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { app, createApp } from "../src/app.js";
-import type { Ask } from "../src/run.js";
+import { type Ask, UnknownCustomerError } from "../src/run.js";
 import type { RunLog } from "../src/runlog.js";
 
 describe("GET /health", () => {
@@ -17,6 +17,7 @@ describe("POST /ask", () => {
   const asked: { question: string; ids: unknown }[] = [];
   const fakeAsk: Ask = async (question, ids) => {
     asked.push({ question, ids });
+    if (ids.customerId === 999) throw new UnknownCustomerError(999);
     const log = {
       answer: "47 buildings.",
       ids: { runId: "run-1" },
@@ -34,19 +35,31 @@ describe("POST /ask", () => {
     });
 
   it("answers a question and returns the run ID, without the log's file path", async () => {
-    const res = await post({ question: "  How many buildings?  ", questionId: "dev-01", questionSetId: "dev" });
+    const res = await post({ question: "  How many buildings?  ", customerId: 2, questionId: "dev-01", questionSetId: "dev" });
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ answer: "47 buildings.", runId: "run-1", attempts: 1, protectionEvents: 0, tokens: 240 });
-    expect(asked.at(-1)).toEqual({ question: "How many buildings?", ids: { questionId: "dev-01", questionSetId: "dev" } });
+    expect(asked.at(-1)).toEqual({ question: "How many buildings?", ids: { customerId: 2, questionId: "dev-01", questionSetId: "dev" } });
   });
 
   it.each([
-    ["no question", {}],
-    ["an empty question", { question: "  " }],
+    ["no question", { customerId: 2 }],
+    ["an empty question", { question: "  ", customerId: 2 }],
     ["not JSON", "How many buildings?"],
-  ])("refuses %s with 400", async (_name, body) => {
+    ["no customer", { question: "q" }],
+    ["the customer as text", { question: "q", customerId: "2" }],
+    ["customer 0", { question: "q", customerId: 0 }],
+    ["a customer that isn't a whole number", { question: "q", customerId: 1.5 }],
+  ])("refuses %s with 400, before asking", async (_name, body) => {
+    const before = asked.length;
     expect((await post(body)).status).toBe(400);
+    expect(asked.length).toBe(before);
+  });
+
+  it("answers 404 for a customer that doesn't exist", async () => {
+    const res = await post({ question: "q", customerId: 999 });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "Unknown customer: 999" });
   });
 
   it("says when it isn't set up with a model and a database", async () => {

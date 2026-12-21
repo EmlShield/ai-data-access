@@ -1,19 +1,28 @@
-// Puts the pieces together for one question: prompt -> model loop -> run log. Used by the CLI and the
-// HTTP endpoint, so both do exactly the same.
+// Puts the pieces together for one question: customer check -> prompt -> model loop -> run log. Used by the
+// CLI and the HTTP endpoint, so both do exactly the same.
 
 import type { LanguageModel } from "ai";
 import type pg from "pg";
 import { answerQuestion } from "./answer.js";
 import { loadContextFiles } from "./context.js";
 import { loadDatasetWindow } from "./dataset.js";
-import { runQuery } from "./db.js";
+import { customerExists, runQuery } from "./db.js";
 import { PROMPT_VERSION, buildSystemPrompt } from "./prompt.js";
 import { type RunLog, buildRunLog, writeRunLog } from "./runlog.js";
 import { schemaLoader } from "./schema-cache.js";
 import { MODEL_ID } from "./settings.js";
 
-export type AskIds = { questionId?: string; questionSetId?: string };
-export type Ask = (question: string, ids?: AskIds) => Promise<{ log: RunLog; file: string }>;
+/** Who is asking (simulated login, ADR-009: in a real system the customer comes from the login) + the IDs. */
+export type AskFor = { customerId: number; questionId?: string; questionSetId?: string };
+export type Ask = (question: string, askFor: AskFor) => Promise<{ log: RunLog; file: string }>;
+
+/** The customer isn't in the database: nothing was sent to the model and no run log was written. */
+export class UnknownCustomerError extends Error {
+  constructor(readonly customerId: number) {
+    super(`Unknown customer: ${customerId}`);
+    this.name = "UnknownCustomerError";
+  }
+}
 
 export function createAsk({ pool, model, writeLog = writeRunLog }: {
   pool: pg.Pool;
@@ -22,15 +31,24 @@ export function createAsk({ pool, model, writeLog = writeRunLog }: {
 }): Ask {
   const schema = schemaLoader(pool);
 
-  return async (question, ids = {}) => {
+  return async (question, { customerId, questionId, questionSetId }) => {
+    // First, before anything costs: an unknown customer never reaches the model.
+    if (!(await customerExists(pool, customerId))) throw new UnknownCustomerError(customerId);
+
     const contextFiles = loadContextFiles();
-    const prompt = buildSystemPrompt({ window: loadDatasetWindow(), schema: await schema(), contextFiles });
+    const prompt = buildSystemPrompt({
+      customerId,
+      window: loadDatasetWindow(),
+      schema: await schema(),
+      contextFiles,
+    });
 
     const run = await answerQuestion({ question, prompt, model, runSql: (sql) => runQuery(pool, sql) });
 
     const log = buildRunLog(question, {
-      questionId: ids.questionId ?? "adhoc",
-      questionSetId: ids.questionSetId ?? "adhoc",
+      questionId: questionId ?? "adhoc",
+      questionSetId: questionSetId ?? "adhoc",
+      customerId,
       accessMethod: "a",
       modelId: MODEL_ID,
       provider: typeof model === "string" ? model : model.provider,
