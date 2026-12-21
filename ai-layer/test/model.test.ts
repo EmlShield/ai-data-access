@@ -54,7 +54,7 @@ describe("openRouterModel", () => {
     });
 
     const log = buildRunLog("How many buildings?", {
-      questionId: "t", questionSetId: "t", accessMethod: "a", modelId: MODEL_ID, provider: "openrouter",
+      questionId: "t", questionSetId: "t", customerId: 2, accessMethod: "a", modelId: MODEL_ID, provider: "openrouter",
       promptVersion: "1", prompt: "RULES", contextFiles: [],
     }, run);
     expect(log.answer).toBe("47 buildings.");

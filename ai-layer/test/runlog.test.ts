@@ -38,6 +38,7 @@ const meta: RunMeta = {
   runId: "run-1",
   questionId: "dev-01",
   questionSetId: "dev",
+  customerId: 2,
   accessMethod: "a",
   modelId: "openai/gpt-oss-20b",
   provider: "openrouter",
@@ -70,7 +71,8 @@ describe("buildRunLog", () => {
     expect(log.modelCalls[1]?.response).toEqual({ choices: [{ message: { content: "47 buildings." } }] });
     // 7. failures and empty results, 8. protection events: see the next tests
     expect(log.tokens.totalTokens).toBe(240); // 9. tokens
-    expect(log.ids).toEqual({ runId: "run-1", questionId: "dev-01", questionSetId: "dev" }); // 10. IDs
+    expect(log.ids).toEqual({ runId: "run-1", questionId: "dev-01", questionSetId: "dev", customerId: 2 }); // 10. IDs
+    expect(log.logVersion).toBe("3");
     expect(log.startedAt).toMatch(/^\d{4}-\d\d-\d\dT/); // 11. time and prompt version
     expect(typeof log.totalMs).toBe("number");
     expect(typeof log.modelCalls[0]?.timeMs).toBe("number");

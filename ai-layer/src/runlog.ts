@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import type { SqlAttempt, answerQuestion } from "./answer.js";
 import type { ContextFile } from "./context.js";
 
-export const RUN_LOG_VERSION = "2"; // 2: provider, host and cost (MAS-39)
+export const RUN_LOG_VERSION = "3"; // 2: provider, host and cost (MAS-39) · 3: customer ID (MAS-48)
 
 const DEFAULT_RUNS_DIR = fileURLToPath(new URL("../../runs/", import.meta.url));
 
@@ -30,6 +30,8 @@ export type RunMeta = {
   runId?: string;
   questionId: string;
   questionSetId: string;
+  /** The customer asking (simulated login, ADR-009): in a real system it comes from the login. */
+  customerId: number;
   /** (a) the AI layer's own tool; (b) the MCP server, later (ADR-004). */
   accessMethod: "a" | "b";
   modelId: string;
@@ -77,7 +79,12 @@ export function buildRunLog(question: string, meta: RunMeta, run: Run) {
 
   const log = {
     logVersion: RUN_LOG_VERSION,
-    ids: { runId: meta.runId ?? randomUUID(), questionId: meta.questionId, questionSetId: meta.questionSetId },
+    ids: {
+      runId: meta.runId ?? randomUUID(),
+      questionId: meta.questionId,
+      questionSetId: meta.questionSetId,
+      customerId: meta.customerId,
+    },
     startedAt: run.startedAt.toISOString(),
     totalMs: run.totalMs,
     question,
