@@ -12,7 +12,14 @@
 #   [question.reference]  one or more named reference queries; their results define the correct answer.
 #     main      the main answer
 #     month, week, day   trend questions: the same trend at three levels, each calculated from the readings
-#     other names        extra detail used to check the claims behind the main answer
+#     other names        extra detail used to check the claims behind the main answer, or another accepted
+#                        reading of the question (e.g. main_all_data)
+#   [[question.accept]]  one or more: an accepted way to fetch the answer, used to score data fetching
+#     query     the reference query
+#     columns   the answer columns; the query's other columns are allowed extras
+#     first     optional: the answer rows are the first N rows (a ranking)
+#     where     optional: the answer rows are the rows where the columns have these values
+#               (neither first nor where: all rows are the answer)
 #
 # Rules for what counts as a correct answer:
 #   - "Now" is the dataset's fixed "now" in dataset.json (30 Nov 2026 23:00 UTC), never NOW(). All times are UTC.
@@ -36,6 +43,20 @@
 #   - Numbers: counts and IDs must be exact. Averages and percentages are correct when they equal the reference
 #     rounded to the decimals the answer uses (at least one decimal), or rounded to a whole number either side
 #     when the answer says it is approximate ("omkring", "ca."). A wrong number is wrong, also with "omkring".
+#   - No time word in the question: the latest month (November) and all data are both accepted. "Generelt" = all
+#     data.
+#
+# Rules for data fetching (what the model's queries fetched, not what the answer says):
+#   - Correct when one successful query matches one accepted reference: every row it fetched is in the reference
+#     (answer columns, matched by value; names and column order don't matter), and all the answer rows are there.
+#     Row order is ignored; a repeated row counts once.
+#   - An answer of one row may be split over several queries. Several rows found only across queries: hand check.
+#   - If more than one column mapping fits: hand check. An empty reference cell requires nothing.
+#   - Averages and percentages: as the number rule above, with no "omkring" (a whole number is wrong); a value the
+#     model didn't round is compared at 6 decimals.
+#   - Questions the database can't answer are left out of data fetching.
+
+question_set = "dev"  # the question-set ID in every run log
 
 [[question]]
 id = "01"
@@ -67,6 +88,10 @@ GROUP BY 1
 ORDER BY 1
 """
 
+[[question.accept]]
+query = "main"
+columns = ["sensors_total", "sensors_online"]
+
 [[question]]
 id = "02"
 customer = 6
@@ -81,6 +106,10 @@ WHERE customer_id = 6
   AND renovation_year IS NULL
 ORDER BY building_id
 """
+
+[[question.accept]]
+query = "main"
+columns = ["building_id"]
 
 [[question]]
 id = "03"
@@ -165,6 +194,24 @@ GROUP BY 1
 ORDER BY avg_mould_risk_pct DESC, 1
 """
 
+# The period column is left out: it can be written in many ways (2026-09-01, 9, september).
+[[question.accept]]
+query = "month"
+columns = ["avg_humidity_pct", "avg_mould_risk_pct"]
+
+[[question.accept]]
+query = "week"
+columns = ["avg_humidity_pct", "avg_mould_risk_pct"]
+
+[[question.accept]]
+query = "day"
+columns = ["avg_humidity_pct", "avg_mould_risk_pct"]
+
+# "I mine bygninger" can also be read as each building's trend.
+[[question.accept]]
+query = "month_per_building"
+columns = ["avg_humidity_pct", "avg_mould_risk_pct"]
+
 [[question]]
 id = "04"
 customer = 1
@@ -199,6 +246,15 @@ GROUP BY s.placement
 ORDER BY s.placement
 """
 
+# Either the averages or the share of hours outside the guide values, per room.
+[[question.accept]]
+query = "main"
+columns = ["avg_temperature_c", "avg_humidity_pct", "avg_co2_ppm"]
+
+[[question.accept]]
+query = "main"
+columns = ["pct_hours_temperature_outside", "pct_hours_humidity_outside", "pct_hours_co2_outside"]
+
 [[question]]
 id = "05"
 customer = 6
@@ -220,8 +276,13 @@ WHERE b.customer_id = 6
   AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
 GROUP BY u.unit_id, b.building_id, u.name
 ORDER BY avg_mould_risk_pct DESC, u.unit_id
-LIMIT 5
 """
+
+# All of the customer's apartments, ranked; the answer is the first five (fetching all of them ranked is also right).
+[[question.accept]]
+query = "main"
+columns = ["avg_mould_risk_pct"]
+first = 5
 
 [[question]]
 id = "06"
@@ -261,6 +322,10 @@ GROUP BY 1
 ORDER BY 1
 """
 
+[[question.accept]]
+query = "main"
+columns = ["sensor_id"]
+
 [[question]]
 id = "07"
 customer = 6
@@ -279,6 +344,10 @@ WHERE b.customer_id = 6
   AND s.last_data_at <= TIMESTAMPTZ '2026-11-30 23:00:00+00' - interval '3 days'
 ORDER BY days_without_data DESC, s.sensor_id
 """
+
+[[question.accept]]
+query = "main"
+columns = ["sensor_id"]
 
 [[question]]
 id = "08"
@@ -318,6 +387,12 @@ SELECT building_id, month, sensors, readings, expected_readings,
 FROM expected
 ORDER BY building_id, month
 """
+
+# The answer is the building-months that can't be trusted; fetching every month with its share is also right.
+[[question.accept]]
+query = "main"
+columns = ["pct_missing"]
+where = { cannot_trust = true }
 
 [[question]]
 id = "09a"
@@ -361,6 +436,49 @@ GROUP BY mine.building_id, mine.building_type, mine.decade_built, mine.renovated
          mine.mould_risk_sum, mine.readings
 ORDER BY mine.building_id
 """
+main_all_data = """
+WITH per_building AS (
+    SELECT b.building_id, b.customer_id, b.building_type,
+           b.year_built / 10 * 10 AS decade_built,
+           b.renovation_year IS NOT NULL AS renovated,
+           sum(r.mould_risk_pct) AS mould_risk_sum,
+           count(*) AS readings
+    FROM reading r
+    JOIN sensor s USING (sensor_id)
+    JOIN unit u USING (unit_id)
+    JOIN building b USING (building_id)
+    GROUP BY b.building_id
+)
+SELECT mine.building_id, mine.building_type, mine.decade_built, mine.renovated,
+       mine.mould_risk_sum / mine.readings AS avg_mould_risk_pct,
+       count(other.building_id) FILTER (WHERE NOT other.renovated) AS similar_never_renovated_buildings,
+       sum(other.mould_risk_sum) FILTER (WHERE NOT other.renovated)
+           / nullif(sum(other.readings) FILTER (WHERE NOT other.renovated), 0)
+           AS similar_never_renovated_avg_mould_risk_pct,
+       count(other.building_id) FILTER (WHERE other.renovated) AS similar_renovated_buildings,
+       sum(other.mould_risk_sum) FILTER (WHERE other.renovated)
+           / nullif(sum(other.readings) FILTER (WHERE other.renovated), 0)
+           AS similar_renovated_avg_mould_risk_pct
+FROM per_building mine
+LEFT JOIN per_building other
+       ON other.building_id <> mine.building_id
+      AND other.building_type = mine.building_type
+      AND other.decade_built = mine.decade_built
+WHERE mine.customer_id = 15
+GROUP BY mine.building_id, mine.building_type, mine.decade_built, mine.renovated,
+         mine.mould_risk_sum, mine.readings
+ORDER BY mine.building_id
+"""
+
+# No time word in the question: November and all data are both accepted. An empty reference cell (no similar
+# buildings, so no average) requires nothing.
+[[question.accept]]
+query = "main"
+columns = ["avg_mould_risk_pct", "similar_never_renovated_avg_mould_risk_pct", "similar_renovated_avg_mould_risk_pct"]
+
+[[question.accept]]
+query = "main_all_data"
+columns = ["avg_mould_risk_pct", "similar_never_renovated_avg_mould_risk_pct", "similar_renovated_avg_mould_risk_pct"]
 
 [[question]]
 id = "09b"
@@ -404,6 +522,47 @@ GROUP BY mine.building_id, mine.building_type, mine.decade_built, mine.renovated
          mine.mould_risk_sum, mine.readings
 ORDER BY mine.building_id
 """
+main_all_data = """
+WITH per_building AS (
+    SELECT b.building_id, b.customer_id, b.building_type,
+           b.year_built / 10 * 10 AS decade_built,
+           b.renovation_year IS NOT NULL AS renovated,
+           sum(r.mould_risk_pct) AS mould_risk_sum,
+           count(*) AS readings
+    FROM reading r
+    JOIN sensor s USING (sensor_id)
+    JOIN unit u USING (unit_id)
+    JOIN building b USING (building_id)
+    GROUP BY b.building_id
+)
+SELECT mine.building_id, mine.building_type, mine.decade_built, mine.renovated,
+       mine.mould_risk_sum / mine.readings AS avg_mould_risk_pct,
+       count(other.building_id) FILTER (WHERE NOT other.renovated) AS similar_never_renovated_buildings,
+       sum(other.mould_risk_sum) FILTER (WHERE NOT other.renovated)
+           / nullif(sum(other.readings) FILTER (WHERE NOT other.renovated), 0)
+           AS similar_never_renovated_avg_mould_risk_pct,
+       count(other.building_id) FILTER (WHERE other.renovated) AS similar_renovated_buildings,
+       sum(other.mould_risk_sum) FILTER (WHERE other.renovated)
+           / nullif(sum(other.readings) FILTER (WHERE other.renovated), 0)
+           AS similar_renovated_avg_mould_risk_pct
+FROM per_building mine
+LEFT JOIN per_building other
+       ON other.building_id <> mine.building_id
+      AND other.building_type = mine.building_type
+      AND other.decade_built = mine.decade_built
+WHERE mine.customer_id = 8
+GROUP BY mine.building_id, mine.building_type, mine.decade_built, mine.renovated,
+         mine.mould_risk_sum, mine.readings
+ORDER BY mine.building_id
+"""
+
+[[question.accept]]
+query = "main"
+columns = ["avg_mould_risk_pct", "similar_never_renovated_avg_mould_risk_pct", "similar_renovated_avg_mould_risk_pct"]
+
+[[question.accept]]
+query = "main_all_data"
+columns = ["avg_mould_risk_pct", "similar_never_renovated_avg_mould_risk_pct", "similar_renovated_avg_mould_risk_pct"]
 
 [[question]]
 id = "10"
@@ -429,6 +588,12 @@ WHERE b.customer_id = 2
 GROUP BY b.building_id
 ORDER BY pct_hours_any_outside DESC, b.building_id
 """
+
+# All buildings ranked; the answer is the worst one (the top 3 or all of them ranked are also right).
+[[question.accept]]
+query = "main"
+columns = ["pct_hours_any_outside"]
+first = 1
 
 [[question]]
 id = "11"
@@ -498,6 +663,23 @@ GROUP BY 1, 2
 ORDER BY 1, 2
 """
 
+[[question.accept]]
+query = "month"
+columns = ["avg_temperature_c"]
+
+[[question.accept]]
+query = "week"
+columns = ["avg_temperature_c"]
+
+[[question.accept]]
+query = "day"
+columns = ["avg_temperature_c"]
+
+# "Mine kontorer" can also be read as each office building's trend.
+[[question.accept]]
+query = "month_per_building"
+columns = ["avg_temperature_c"]
+
 [[question]]
 id = "12"
 customer = 1
@@ -548,6 +730,18 @@ GROUP BY 1
 ORDER BY 1
 """
 
+[[question.accept]]
+query = "month"
+columns = ["avg_mould_risk_pct"]
+
+[[question.accept]]
+query = "week"
+columns = ["avg_mould_risk_pct"]
+
+[[question.accept]]
+query = "day"
+columns = ["avg_mould_risk_pct"]
+
 [[question]]
 id = "13"
 customer = 6
@@ -585,6 +779,31 @@ WHERE b.customer_id = 6
 GROUP BY 1
 ORDER BY avg_mould_risk_pct DESC, 1
 """
+main_all_data = """
+SELECT b.building_id,
+       avg(r.mould_risk_pct) AS avg_mould_risk_pct,
+       100.0 * avg(((r.temperature_c NOT BETWEEN 20 AND 24 OR r.humidity_pct NOT BETWEEN 40 AND 60 OR r.co2_ppm >= 1000))::int) AS pct_hours_climate_outside,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+GROUP BY b.building_id
+ORDER BY avg_mould_risk_pct DESC, pct_hours_climate_outside DESC, b.building_id
+"""
+
+# No time word: November and all data are both accepted. The answer is the building to prioritise first; the
+# indoor-climate tiebreaker is not required (no tie at the top).
+[[question.accept]]
+query = "main"
+columns = ["avg_mould_risk_pct"]
+first = 1
+
+[[question.accept]]
+query = "main_all_data"
+columns = ["avg_mould_risk_pct"]
+first = 1
 
 [[question]]
 id = "14"
@@ -653,6 +872,31 @@ JOIN building b USING (building_id)
 GROUP BY 1
 ORDER BY avg_mould_risk_pct DESC, 1
 """
+main_heating = """
+SELECT b.building_type AS building_type, b.renovation_year IS NOT NULL AS renovated, b.year_built / 10 * 10 AS decade_built,
+       b.heating_type,
+       avg(r.mould_risk_pct) AS avg_mould_risk_pct,
+       count(DISTINCT b.building_id) AS buildings,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+GROUP BY 1, 2, 3, 4
+ORDER BY avg_mould_risk_pct DESC, 1, 2, 3, 4
+"""
+
+# "Generelt" = all data. "Slags bygninger" = type, age and renovation; heating is allowed, so grouping by heating as
+# well is also accepted. The answer is the group with the highest mould risk.
+[[question.accept]]
+query = "main"
+columns = ["avg_mould_risk_pct"]
+first = 1
+
+[[question.accept]]
+query = "main_heating"
+columns = ["avg_mould_risk_pct"]
+first = 1
 
 [[question]]
 id = "15"
@@ -689,6 +933,47 @@ WHERE b.customer_id = 2
 GROUP BY 1
 ORDER BY avg_mould_risk_pct DESC, 1
 """
+main_all_data = """
+SELECT CASE WHEN s.placement = 'bathroom' THEN 'bathroom' ELSE 'other rooms' END AS room_group,
+       avg(r.mould_risk_pct) AS avg_mould_risk_pct,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+GROUP BY 1
+ORDER BY 1
+"""
+per_room_type_all_data = """
+SELECT s.placement AS room_type,
+       avg(r.mould_risk_pct) AS avg_mould_risk_pct,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+GROUP BY 1
+ORDER BY avg_mould_risk_pct DESC, 1
+"""
+
+# "De andre rum" as one group or as each room type; no time word, so November and all data. Four accepted.
+[[question.accept]]
+query = "main"
+columns = ["avg_mould_risk_pct"]
+
+[[question.accept]]
+query = "main_all_data"
+columns = ["avg_mould_risk_pct"]
+
+[[question.accept]]
+query = "per_room_type"
+columns = ["avg_mould_risk_pct"]
+
+[[question.accept]]
+query = "per_room_type_all_data"
+columns = ["avg_mould_risk_pct"]
 
 [[question]]
 id = "16"
