@@ -3,9 +3,10 @@
 Exam project (Datamatiker, Zealand): an AI layer in the backend that writes read-only SQL itself,
 as an alternative to hard-coded API endpoints.
 
-Status: walking skeleton. One question goes all the way through: question → the model writes SQL →
-SQL check → the mock database (read-only) → answer, with a full run log. Access method (b) (an MCP
-server) and the evaluation runner come next.
+Status: one question goes all the way through: question → the model writes SQL → SQL check → the
+mock database (read-only) → answer, with a full run log. An evaluation runner asks a whole question
+set round by round, and a scoring script checks the data each run fetched against reference SQL.
+Access method (b) (an MCP server) comes next.
 
 Company context files and real data are not part of this repo. All data in the mock database is
 made up, and `context-sample/` holds a made-up context file so the code runs.
@@ -20,6 +21,7 @@ made up, and `context-sample/` holds a made-up context file so the code runs.
 | `dataset.json` | The mock dataset's fixed time window and "now", read by both the generator and the AI layer |
 | `context-sample/` | A made-up context file that explains the data to the model |
 | `runs/` | Run logs, one JSON file per question (created when you ask; git-ignored) |
+| `results/` | Evaluation results, if you use the folder from the README's example (git-ignored) |
 | `compose.yaml` | The mock database (PostgreSQL in Docker) |
 | `.github/workflows/ci.yml` | CI: runs on every push |
 
@@ -182,10 +184,13 @@ The AI layer's tests use a fake model, so they spend no tokens. The tests that n
 ## Development questions and reference SQL
 
 `eval/dev_set/questions.toml` holds 17 test questions (in Danish, like the real users') for tuning
-the AI layer. Each question names the customer asking and has one or more reference queries; their
-results define the correct answer. One question asks for data the database doesn't have
-(`expected = "cannot_answer"`): it has no reference queries, and the correct answer says the data
-doesn't exist. The rules for what counts as a correct answer are at the top of the file.
+the AI layer, as question set `dev`. Each question names the customer asking and has one or more
+reference queries; their results define the correct answer. Its `[[question.accept]]` blocks say
+which reference results count as the answer when the fetched data is scored: the query, the answer
+columns, and the answer rows (all, the first N, or the rows that match a condition). One question
+asks for data the database doesn't have (`expected = "cannot_answer"`): it has no reference
+queries, and the correct answer says the data doesn't exist. The rules for what counts as a correct
+answer, and for scoring the fetched data, are at the top of the file.
 
 Run all reference queries (from `eval/` with the venv active and the database loaded):
 
@@ -194,7 +199,52 @@ python -m evaluation.reference
 ```
 
 It connects as `ai_reader`, so every reference query works with the same rights and time limit as
-the model's, and saves the results to `eval/dev_set/reference_results.json`.
+the model's, and saves the results to `eval/dev_set/reference_results.json`. Another question set in
+the same format can be given as a path (`python -m evaluation.reference <question file>`); its results
+are saved next to that file.
+
+## Run the evaluation
+
+The evaluation asks the AI layer every question in a set, scores the data each run fetched, and
+makes tables. It uses the model, so it needs an API key (step 6) and costs a little: the 17 dev
+questions once cost about $0.02 through OpenRouter (measured 2026-12-22).
+
+**1. Start the AI layer** (from `ai-layer/`, as in "Ask a question"): `npm run build`, then `npm start`.
+
+**2. Run the questions** (from `eval/` with the venv active, in a second terminal):
+
+```sh
+python -m evaluation.runner --rounds 1 --out ../results/dev-1
+```
+
+Each round asks every question once, through `POST /ask`. The results folder (`--out`, any path)
+gets `runs.csv` (one line per run) and a copy of each run log in `logs/`. Started again with the same
+folder, it skips the runs that went well and retries the failed ones, so a round that has started can
+always be finished. Options: `--questions <question file>` (default: the dev set), `--pause <seconds>`
+between runs, `--url` if the AI layer isn't on `http://localhost:3000`. Only access method (a) exists
+for now.
+
+**3. Score the fetched data:**
+
+```sh
+python -m evaluation.scoring --results ../results/dev-1
+```
+
+It writes `scores.csv`: one verdict per run, from the data the run's SQL fetched (not the text of
+the answer). `correct`: a successful query matches an accepted reference; `wrong`: none does;
+`hand_check`: the script can't decide (more than one way to read the columns fits, or the answer is
+only found spread over several queries); `left_out`: the database can't answer the question. For a
+hand check, write `correct` or `wrong` in its `hand_verdict` column; scoring again keeps it.
+
+**4. Tables:**
+
+```sh
+python -m evaluation.report --results ../results/dev-1
+```
+
+It writes `results.md` and `results_per_question.csv`: the share of correct runs per question and per
+access method, as two results (script only, where a hand check counts as not correct, and with the
+hand verdicts), and tokens, time and cost per run (mean, p50, p95).
 
 ## The mock database
 

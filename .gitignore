@@ -17,3 +17,5 @@ build/
 .ruff_cache/
 # Run logs from the AI layer (raw data, may hold model output)
 runs/
+# Evaluation results (the README's example folder): copies of run logs, scores, tables
+results/
