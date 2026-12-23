@@ -33,8 +33,8 @@ from evaluation.runner import RUNS_CSV
 
 SCORES_CSV = "scores.csv"
 COMPARE_DECIMALS = 6  # a value the model didn't round is compared at 6 decimals (rounding noise)
-FIELDS = ["round", "question_set", "question_id", "run_id", "verdict", "reference", "attempt",
-          "reason", "hand_verdict"]
+FIELDS = ["round", "question_set", "question_id", "access", "run_id", "verdict", "reference",
+          "attempt", "reason", "hand_verdict"]
 
 Table = tuple[list[str], list[list[Any]]]  # (columns, rows)
 
@@ -228,7 +228,7 @@ def score_results(results_dir: Path, question_file: Path = DEV_SET_FILE) -> list
             score = score_run(question, log, reference.get(question.id, {}))
         rows.append({
             "round": run["round"], "question_set": run["question_set"],
-            "question_id": run["question_id"], "run_id": run["run_id"],
+            "question_id": run["question_id"], "access": run["access"], "run_id": run["run_id"],
             "verdict": score.verdict, "reference": score.reference, "attempt": score.attempt,
             "reason": score.reason, "hand_verdict": hand.get(run["run_id"], ""),
         })

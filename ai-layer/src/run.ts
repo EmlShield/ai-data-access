@@ -10,10 +10,16 @@ import { customerExists, runQuery } from "./db.js";
 import { PROMPT_VERSION, buildSystemPrompt } from "./prompt.js";
 import { type RunLog, buildRunLog, writeRunLog } from "./runlog.js";
 import { schemaLoader } from "./schema-cache.js";
-import { MODEL_ID } from "./settings.js";
+import { type AccessMethod, DEFAULT_ACCESS_METHOD, MODEL_ID } from "./settings.js";
 
 /** Who is asking (simulated login, ADR-009: in a real system the customer comes from the login) + the IDs. */
-export type AskFor = { customerId: number; questionId?: string; questionSetId?: string };
+export type AskFor = {
+  customerId: number;
+  questionId?: string;
+  questionSetId?: string;
+  /** How the model reaches the database: (a) our own tool (default), (b) the MCP server. */
+  access?: AccessMethod;
+};
 export type Ask = (question: string, askFor: AskFor) => Promise<{ log: RunLog; file: string }>;
 
 /** The customer isn't in the database: nothing was sent to the model and no run log was written. */
@@ -31,7 +37,7 @@ export function createAsk({ pool, model, writeLog = writeRunLog }: {
 }): Ask {
   const schema = schemaLoader(pool);
 
-  return async (question, { customerId, questionId, questionSetId }) => {
+  return async (question, { customerId, questionId, questionSetId, access = DEFAULT_ACCESS_METHOD }) => {
     // First, before anything costs: an unknown customer never reaches the model.
     if (!(await customerExists(pool, customerId))) throw new UnknownCustomerError(customerId);
 
@@ -43,13 +49,13 @@ export function createAsk({ pool, model, writeLog = writeRunLog }: {
       contextFiles,
     });
 
-    const run = await answerQuestion({ question, prompt, model, runSql: (sql) => runQuery(pool, sql) });
+    const run = await answerQuestion({ question, prompt, model, runSql: (sql) => runQuery(pool, sql), accessMethod: access });
 
     const log = buildRunLog(question, {
       questionId: questionId ?? "adhoc",
       questionSetId: questionSetId ?? "adhoc",
       customerId,
-      accessMethod: "a",
+      accessMethod: access,
       modelId: MODEL_ID,
       provider: typeof model === "string" ? model : model.provider,
       promptVersion: PROMPT_VERSION,

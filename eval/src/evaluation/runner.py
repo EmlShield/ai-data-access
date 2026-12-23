@@ -1,13 +1,14 @@
 """The evaluation runner: asks the AI layer every question in a set, round by round (ADR-008).
 
 Run with (the AI layer running with npm start, see README):
-    python -m evaluation.runner --rounds 1 --out <results folder> [--questions <question file>]
+    python -m evaluation.runner --rounds 1 --out <results folder> [--access b]
+        [--questions <question file>]
 
 Each run goes to the AI layer's POST /ask, from the outside, like any other client. The AI layer
 writes the run log; the runner copies it into the results folder and adds a line to runs.csv, so
 the raw data is saved before anything is scored. Started again with the same results folder, it
 skips the runs that went well and continues: a round that has started is always finished
-(ADR-008).
+(ADR-008). Both access methods can use the same results folder.
 """
 
 import argparse
@@ -29,8 +30,8 @@ DEFAULT_RUNS_DIR = Path(__file__).resolve().parents[3] / "runs"
 RUNS_CSV = "runs.csv"
 FIELDS = ["round", "question_set", "question_id", "customer_id", "access", "run_id", "log_file",
           "error"]
-# Access (a): the AI layer's own run_sql tool. (b), the MCP server, doesn't exist yet (MAS-40).
-ACCESS_METHODS = ("a",)
+# How the model reaches the database: (a) the AI layer's own run_sql tool, (b) its MCP server.
+ACCESS_METHODS = ("a", "b")
 
 
 @dataclass(frozen=True)
@@ -39,19 +40,21 @@ class AskResult:
     error: str | None = None  # why the run failed; the runner records it and moves on
 
 
-# Sends one question to the AI layer. Passed in, so the tests can use a fake (no tokens, no server).
-Ask = Callable[[Question, str], AskResult]
+# Sends one question (question, question set ID, access method) to the AI layer. Passed in, so the
+# tests can use a fake (no tokens, no server).
+Ask = Callable[[Question, str, str], AskResult]
 
 
 def http_ask(url: str, timeout_s: float = 180) -> Ask:
     """POST /ask, as in the README. Returns the run ID, or the error the AI layer gave."""
 
-    def ask(question: Question, question_set_id: str) -> AskResult:
+    def ask(question: Question, question_set_id: str, access: str) -> AskResult:
         body = json.dumps({
             "question": question.question,
             "customerId": question.customer,
             "questionId": question.id,
             "questionSetId": question_set_id,
+            "access": access,
         }).encode("utf-8")
         request = urllib.request.Request(
             f"{url}/ask", data=body, headers={"content-type": "application/json"}, method="POST"
@@ -77,14 +80,20 @@ def find_run_log(runs_dir: Path, run_id: str) -> Path:
     return matches[0]
 
 
-def done_runs(out_dir: Path) -> set[tuple[int, str]]:
-    """(round, question ID) of the runs that went well in an earlier start, from runs.csv."""
+def wrong_access(run_log: Path, access: str) -> str | None:
+    """An error if the AI layer used another access method than the one that was asked for."""
+    used = json.loads(run_log.read_text(encoding="utf-8")).get("model", {}).get("accessMethod")
+    return None if used == access else f"asked for access ({access}), the run log says ({used})"
+
+
+def done_runs(out_dir: Path) -> set[tuple[int, str, str]]:
+    """(round, question ID, access) of the runs in runs.csv that went well in an earlier start."""
     path = out_dir / RUNS_CSV
     if not path.exists():
         return set()
     with path.open(newline="", encoding="utf-8") as file:
-        return {(int(row["round"]), row["question_id"]) for row in csv.DictReader(file)
-                if not row["error"]}
+        return {(int(row["round"]), row["question_id"], row["access"])
+                for row in csv.DictReader(file) if not row["error"]}
 
 
 def run_evaluation(question_set: QuestionSet, *, rounds: int, access: str, ask: Ask,
@@ -92,7 +101,7 @@ def run_evaluation(question_set: QuestionSet, *, rounds: int, access: str, ask: 
                    log: Callable[[str], None] = print) -> list[dict[str, str]]:
     """Asks every question once per round, in the file's order; returns the new runs.csv rows."""
     if access not in ACCESS_METHODS:
-        raise ValueError(f"access method ({access}) doesn't exist yet; only (a) can be run")
+        raise ValueError(f"access method ({access}) doesn't exist; use a or b")
     if rounds < 1:
         raise ValueError("rounds must be 1 or more")
 
@@ -109,15 +118,16 @@ def run_evaluation(question_set: QuestionSet, *, rounds: int, access: str, ask: 
             writer.writeheader()
         for round_no in range(1, rounds + 1):
             for question in question_set.questions:
-                if (round_no, question.id) in done:
+                if (round_no, question.id, access) in done:
                     continue
-                result = ask(question, question_set.id)
+                result = ask(question, question_set.id, access)
                 log_file, error = "", result.error or ""
                 if result.run_id:
                     try:
                         source = find_run_log(runs_dir, result.run_id)
                         shutil.copy2(source, logs_dir / source.name)
                         log_file = f"logs/{source.name}"
+                        error = wrong_access(source, access) or ""
                     except FileNotFoundError as missing:
                         error = str(missing)
                 row = {
@@ -130,7 +140,7 @@ def run_evaluation(question_set: QuestionSet, *, rounds: int, access: str, ask: 
                 file.flush()  # each run is saved at once, so a stop loses nothing
                 new_rows.append(row)
                 status = f"FAILED: {error}" if error else "ok"
-                log(f"round {round_no} - {question.id} - {status}")
+                log(f"round {round_no} - {question.id} - access ({access}) - {status}")
                 if pause_s:
                     time.sleep(pause_s)
     return new_rows
@@ -143,7 +153,8 @@ def main() -> None:
     parser.add_argument("--rounds", type=int, required=True, help="runs per question")
     parser.add_argument("--out", type=Path, required=True,
                         help="results folder: runs.csv and copies of the run logs")
-    parser.add_argument("--access", default="a", help="access method (only a for now)")
+    parser.add_argument("--access", default="a", choices=ACCESS_METHODS,
+                        help="a: the AI layer's own tool (default), b: its MCP server")
     parser.add_argument("--url", default=DEFAULT_URL, help=f"the AI layer (default {DEFAULT_URL})")
     parser.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR,
                         help="where the AI layer writes its run logs (its RUNS_DIR)")

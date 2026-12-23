@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SqlAttempt, answerQuestion } from "./answer.js";
 import type { ContextFile } from "./context.js";
+import type { AccessMethod } from "./settings.js";
 
 export const RUN_LOG_VERSION = "3"; // 2: provider, host and cost (MAS-39) · 3: customer ID (MAS-48)
 
@@ -32,8 +33,8 @@ export type RunMeta = {
   questionSetId: string;
   /** The customer asking (simulated login, ADR-009): in a real system it comes from the login. */
   customerId: number;
-  /** (a) the AI layer's own tool; (b) the MCP server, later (ADR-004). */
-  accessMethod: "a" | "b";
+  /** (a) the AI layer's own tool; (b) the MCP server (ADR-004). */
+  accessMethod: AccessMethod;
   modelId: string;
   /** The provider package that made the calls: "openrouter" or "groq.chat". */
   provider: string;

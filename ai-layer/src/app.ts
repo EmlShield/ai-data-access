@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { type Ask, UnknownCustomerError } from "./run.js";
+import { isAccessMethod } from "./settings.js";
 
 const EXAMPLE = '{"question": "How many buildings do I have?", "customerId": 2}';
 
@@ -15,7 +16,7 @@ export function createApp(ask?: Ask) {
     if (!ask) return c.json({ error: "Not configured: start the AI layer with npm start." }, 503);
 
     const body: unknown = await c.req.json().catch(() => undefined);
-    const { question, customerId, questionId, questionSetId } = (body ?? {}) as Record<string, unknown>;
+    const { question, customerId, questionId, questionSetId, access } = (body ?? {}) as Record<string, unknown>;
     if (typeof question !== "string" || question.trim() === "") {
       return c.json({ error: `Send JSON like ${EXAMPLE}` }, 400);
     }
@@ -23,10 +24,15 @@ export function createApp(ask?: Ask) {
     if (typeof customerId !== "number" || !Number.isSafeInteger(customerId) || customerId < 1) {
       return c.json({ error: `customerId must be a whole number from 1. Send JSON like ${EXAMPLE}` }, 400);
     }
+    // Optional: which access method to use. A wrong value is refused, so a typo can't quietly run as (a).
+    if (access !== undefined && !isAccessMethod(access)) {
+      return c.json({ error: 'access must be "a" or "b", or left out (a)' }, 400);
+    }
     const askFor = {
       customerId,
       questionId: typeof questionId === "string" ? questionId : undefined,
       questionSetId: typeof questionSetId === "string" ? questionSetId : undefined,
+      access,
     };
 
     try {

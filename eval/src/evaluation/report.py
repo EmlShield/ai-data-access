@@ -1,4 +1,4 @@
-"""Results as tables: data fetching per question and per access type, and tokens, time and cost.
+"""Results as tables: data fetching, tokens, time and cost, with access (a) and (b) kept apart.
 
 Run with (after the scoring, see README):
     python -m evaluation.report --results <results folder>
@@ -82,15 +82,16 @@ def _read(path: Path) -> list[dict[str, str]]:
 def build_report(results_dir: Path) -> str:
     scores = _read(results_dir / SCORES_CSV)
     runs = {r["run_id"]: r for r in _read(results_dir / RUNS_CSV) if r["run_id"]}
-    for score in scores:
-        score["access"] = runs.get(score["run_id"], {}).get("access", "?")
-    logs = [json.loads((results_dir / r["log_file"]).read_text(encoding="utf-8"))
-            for r in runs.values() if r["log_file"]]
+    logs = defaultdict(list)
+    for r in runs.values():
+        if r["log_file"] and not r["error"]:  # a failed run is no measurement
+            logs[r["access"]].append(
+                json.loads((results_dir / r["log_file"]).read_text(encoding="utf-8")))
 
     by_question = defaultdict(list)
     by_access = defaultdict(list)
     for score in scores:
-        by_question[score["question_id"]].append(score)
+        by_question[score["question_id"], score["access"]].append(score)
         by_access[score["access"]].append(score)
 
     lines = [f"# Results: {results_dir.name}", "",
@@ -104,22 +105,22 @@ def build_report(results_dir: Path) -> str:
     lines += ["", "## Data fetching per question", "", header.format("question"),
               "|---" * 10 + "|"]
     per_question = []
-    for qid, rows in sorted(by_question.items()):
+    for (qid, access), rows in sorted(by_question.items()):
         result = data_fetching(rows)
-        lines.append(_row(qid, result))
-        per_question.append({"question_id": qid, **result})
+        lines.append(_row(f"{qid} ({access})", result))
+        per_question.append({"question_id": qid, "access": access, **result})
     _write_csv(results_dir / "results_per_question.csv", per_question)
 
-    stats = run_stats(logs)
-    lines += ["", f"## Per run (n = {len(logs)})", "",
-              "p50/p95 by nearest rank.", "",
-              "| | mean | p50 | p95 | min | max | sum |", "|---|---|---|---|---|---|---|"]
+    lines += ["", "## Per run", "", "p50/p95 by nearest rank."]
     formats = {"time_s": "{:.2f} s", "tokens": "{:,.0f}", "input_tokens": "{:,.0f}",
                "output_tokens": "{:,.0f}", "cost_usd": "${:.5f}"}
-    for name, s in stats.items():
-        f = formats[name]
-        lines.append(f"| {name} | " + " | ".join(
-            f.format(s[k]) for k in ("mean", "p50", "p95", "min", "max", "sum")) + " |")
+    for access, access_logs in sorted(logs.items()):
+        lines += ["", f"### Access ({access}), n = {len(access_logs)}", "",
+                  "| | mean | p50 | p95 | min | max | sum |", "|---|---|---|---|---|---|---|"]
+        for name, s in run_stats(access_logs).items():
+            f = formats[name]
+            lines.append(f"| {name} | " + " | ".join(
+                f.format(s[k]) for k in ("mean", "p50", "p95", "min", "max", "sum")) + " |")
     return "\n".join(lines) + "\n"
 
 

@@ -210,6 +210,7 @@ columns = ["sensors_total", "sensors_online"]
 
     rows = score_results(results, questions)
     assert [r["verdict"] for r in rows] == ["wrong", "failed"]
+    assert [r["access"] for r in rows] == ["a", "a"]  # a failed run too: it has no run ID
 
     # Emil fills in a hand verdict; scoring again keeps it.
     with (results / "scores.csv").open(newline="", encoding="utf-8") as file:

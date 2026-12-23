@@ -83,7 +83,7 @@ export async function runQuery(pool: pg.Pool, sql: string): Promise<QueryResult>
       durationMs: durationMs(),
     };
   } catch (error) {
-    if (!(error instanceof pg.DatabaseError)) {
+    if (!(error instanceof pg.DatabaseError) || isConnectionLoss(error.code)) {
       // Not an answer from the database (e.g. the connection broke): don't reuse this connection.
       brokenConnection = error instanceof Error ? error : new Error(String(error));
       throw error;
@@ -106,6 +106,11 @@ export async function customerExists(pool: pg.Pool, customerId: number): Promise
   if (!Number.isSafeInteger(customerId) || customerId < 1) return false;
   const result = await pool.query("SELECT 1 FROM customer WHERE customer_id = $1", [customerId]);
   return result.rowCount === 1;
+}
+
+/** PostgreSQL closed the connection (08...: connection errors, 57P0x: the server is stopping or starting). */
+function isConnectionLoss(code: string | undefined): boolean {
+  return code !== undefined && (code.startsWith("08") || code.startsWith("57P0"));
 }
 
 /** Reads at most maxRows rows of the result with a cursor, then closes it. */

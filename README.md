@@ -6,7 +6,8 @@ as an alternative to hard-coded API endpoints.
 Status: one question goes all the way through: question → the model writes SQL → SQL check → the
 mock database (read-only) → answer, with a full run log. An evaluation runner asks a whole question
 set round by round, and a scoring script checks the data each run fetched against reference SQL.
-Access method (b) (an MCP server) comes next.
+The model can reach the database in two ways, so they can be compared: (a) the AI layer's own tool, and
+(b) a small MCP server.
 
 Company context files and real data are not part of this repo. All data in the mock database is
 made up, and `context-sample/` holds a made-up context file so the code runs.
@@ -105,9 +106,10 @@ npm run ask -- "How many of my sensors look online but have been silent for 3 da
 ```
 
 `--customer <id>` is required: the customer asking (a simulated login, see "How the AI layer works").
-It prints the answer, each SQL attempt, the tokens used and the path of the run log. Optional:
-`--id <question id> --set <question set id>`, which go into the run log. A missing or invalid customer
-prints the usage (exit code 2); a customer that doesn't exist prints `Failed: Unknown customer: <id>`.
+It prints the answer, each SQL attempt, the access method, the tokens used and the path of the run log.
+Optional: `--access b` to go through the MCP server (default: `a`), and
+`--id <question id> --set <question set id>`, which go into the run log. A missing or invalid customer,
+or another access method, prints the usage (exit code 2); a customer that doesn't exist prints `Failed: Unknown customer: <id>`.
 
 Or as an HTTP service (port 3000, or `PORT`):
 
@@ -122,7 +124,9 @@ curl -X POST http://localhost:3000/ask -H "content-type: application/json" \
 ```
 
 The answer comes back with the run ID; the full run log is written to `runs/`. `customerId` must be a
-JSON number from 1: missing or invalid gives 400, a customer that doesn't exist gives 404.
+JSON number from 1: missing or invalid gives 400, a customer that doesn't exist gives 404. `access` is
+optional: `"a"` (default) or `"b"`; anything else gives 400. If the database can't be reached, the run
+stops with a 500 and no run log is written, so it can't be mistaken for a wrong answer.
 
 ## How the AI layer works
 
@@ -136,7 +140,14 @@ JSON number from 1: missing or invalid gives 400, a customer that doesn't exist 
    the schema read live from the database, and the context files (`context-sample/`, or the folder in
    `CONTEXT_DIR`). `PROMPT_VERSION` goes up whenever the text changes.
 3. **Model loop** (`answer.ts`): the model gets one tool, `run_sql`. At most 3 attempts per question.
-   Starting parameters are in `settings.ts`.
+   Starting parameters are in `settings.ts`. The tool comes from one of two **access methods**:
+   - **(a)** the AI layer's own tool.
+   - **(b)** a small MCP server (`mcp.ts`), built with the MCP TypeScript SDK. Each question gets its own
+     server and client inside the AI layer, connected in memory. No port is opened, so MCP clients outside
+     the AI layer can't connect to it.
+
+   Both pass the SQL to the same code (`sql-tool.ts`), which counts the attempts, runs the SQL check and
+   the query, and records what happened. So both have the same protection, limits and log.
 4. **SQL check** (`check.ts`): PostgreSQL's own parser (`libpg-query`) reads the SQL; the check allows
    exactly one SELECT and walks the whole tree to block writes (also hidden in `WITH`), `SELECT INTO`,
    `FOR UPDATE` and a blocklist of functions (e.g. `set_config`). It notices, without blocking, when
@@ -221,8 +232,9 @@ Each round asks every question once, through `POST /ask`. The results folder (`-
 gets `runs.csv` (one line per run) and a copy of each run log in `logs/`. Started again with the same
 folder, it skips the runs that went well and retries the failed ones, so a round that has started can
 always be finished. Options: `--questions <question file>` (default: the dev set), `--pause <seconds>`
-between runs, `--url` if the AI layer isn't on `http://localhost:3000`. Only access method (a) exists
-for now.
+between runs, `--url` if the AI layer isn't on `http://localhost:3000`, and `--access b` to ask through
+the MCP server (default: `a`). To compare the two, run it once for each with the same `--out`. A run
+whose log shows another access method than the one asked for counts as failed.
 
 **3. Score the fetched data:**
 
@@ -242,9 +254,9 @@ hand check, write `correct` or `wrong` in its `hand_verdict` column; scoring aga
 python -m evaluation.report --results ../results/dev-1
 ```
 
-It writes `results.md` and `results_per_question.csv`: the share of correct runs per question and per
-access method, as two results (script only, where a hand check counts as not correct, and with the
-hand verdicts), and tokens, time and cost per run (mean, p50, p95).
+It writes `results.md` and `results_per_question.csv`, with the access methods kept apart: the share of
+correct runs per access method and per question, as two results (script only, where a hand check counts
+as not correct, and with the hand verdicts), and tokens, time and cost per run (mean, p50, p95).
 
 ## The mock database
 

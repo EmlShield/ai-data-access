@@ -50,6 +50,12 @@ describe.skipIf(databaseProblem !== undefined)("runQuery (real database)", () =>
     expect(result).toMatchObject({ ok: false, layer: "database", code: "25006" });
   });
 
+  it("throws when the connection is lost, and works again with a new one", async () => {
+    // The query ends its own connection, like a database that stops in the middle of a question.
+    await expect(runQuery(pool, "SELECT pg_terminate_backend(pg_backend_pid())")).rejects.toThrow(/terminating connection/);
+    expect(await runQuery(pool, "SELECT 1 AS n")).toMatchObject({ ok: true, rows: [{ n: 1 }] });
+  });
+
   it("refuses several statements in one string (the cursor's protocol)", async () => {
     const result = await runQuery(pool, "SELECT 1; SELECT 2");
     expect(result).toMatchObject({ ok: false, layer: "database", code: "42601" });

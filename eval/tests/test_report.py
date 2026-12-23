@@ -1,8 +1,11 @@
 """The results tables: the two data-fetching results and the per-run numbers."""
 
+import csv
+import json
+
 import pytest
 
-from evaluation.report import data_fetching, percentile, run_stats
+from evaluation.report import build_report, data_fetching, percentile, run_stats
 
 
 def scored(verdict, hand=""):
@@ -43,3 +46,39 @@ def test_run_stats():
     assert stats["time_s"]["mean"] == 2.0
     assert stats["tokens"]["sum"] == 400
     assert stats["cost_usd"]["sum"] == pytest.approx(0.001)  # no cost reported counts as 0
+
+
+def write_csv(path, rows):
+    with path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def test_the_report_keeps_the_access_methods_apart(tmp_path):
+    """(a) is right and fast, (b) is wrong and slow; one (b) run failed and has no run ID."""
+    def run(run_id, access, error=""):
+        return {"round": "1", "question_id": "01", "access": access, "run_id": run_id,
+                "log_file": f"{run_id}.json" if run_id else "", "error": error}
+
+    def score(run_id, access, verdict):
+        return {"question_id": "01", "access": access, "run_id": run_id, "verdict": verdict,
+                "hand_verdict": ""}
+
+    write_csv(tmp_path / "runs.csv", [run("r1", "a"), run("r2", "b"), run("", "b", "HTTP 500")])
+    write_csv(tmp_path / "scores.csv", [score("r1", "a", "correct"), score("r2", "b", "wrong"),
+                                        score("", "b", "failed")])
+    for run_id, ms in (("r1", 1000), ("r2", 9000)):
+        (tmp_path / f"{run_id}.json").write_text(json.dumps(
+            {"totalMs": ms, "tokens": {"totalTokens": 10}, "costUsd": 0.001}))
+
+    report = build_report(tmp_path)
+
+    assert "| 01 (a) | 1 | 1 | 1 | 0 | 0 (0) | 0 | 0 | 100.0 % | 100.0 % |" in report
+    assert "| 01 (b) | 2 | 1 | 0 | 1 | 0 (0) | 0 | 1 | 0.0 % | 0.0 % |" in report
+    part_a, part_b = report.split("### Access (a), n = 1")[1].split("### Access (b), n = 1")
+    assert "| time_s | 1.00 s |" in part_a
+    assert "| time_s | 9.00 s |" in part_b
+    with (tmp_path / "results_per_question.csv").open(newline="", encoding="utf-8") as file:
+        assert [(r["access"], r["correct"]) for r in csv.DictReader(file)] == [("a", "1"),
+                                                                               ("b", "0")]
