@@ -42,6 +42,11 @@ describe("POST /ask", () => {
     expect(asked.at(-1)).toEqual({ question: "How many buildings?", ids: { customerId: 2, questionId: "dev-01", questionSetId: "dev" } });
   });
 
+  it("passes the access method on", async () => {
+    expect((await post({ question: "q", customerId: 2, access: "b" })).status).toBe(200);
+    expect(asked.at(-1)?.ids).toMatchObject({ access: "b" });
+  });
+
   it.each([
     ["no question", { customerId: 2 }],
     ["an empty question", { question: "  ", customerId: 2 }],
@@ -50,6 +55,9 @@ describe("POST /ask", () => {
     ["the customer as text", { question: "q", customerId: "2" }],
     ["customer 0", { question: "q", customerId: 0 }],
     ["a customer that isn't a whole number", { question: "q", customerId: 1.5 }],
+    ["an unknown access method", { question: "q", customerId: 2, access: "c" }],
+    ["an access method in capitals", { question: "q", customerId: 2, access: "B" }],
+    ["an empty access method", { question: "q", customerId: 2, access: null }],
   ])("refuses %s with 400, before asking", async (_name, body) => {
     const before = asked.length;
     expect((await post(body)).status).toBe(400);

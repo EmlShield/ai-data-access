@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { answerQuestion } from "../src/answer.js";
 import type { QueryResult } from "../src/db.js";
 import { type RunMeta, buildRunLog, sha256, writeRunLog } from "../src/runlog.js";
-import { DEFAULT_PARAMETERS } from "../src/settings.js";
+import { ACCESS_METHODS, type AccessMethod, DEFAULT_PARAMETERS } from "../src/settings.js";
 
 const contextText = "Mould risk above 70 % counts as high risk in these notes.";
 const prompt = `RULES. Now is 2026-11-30T23:00:00Z.\n\n--- notes.md ---\n${contextText}`;
@@ -48,10 +48,12 @@ const meta: RunMeta = {
   contextFiles: [{ name: "notes.md", text: contextText }],
 };
 
-async function runWith(steps: LanguageModelV4GenerateResult[], ...results: QueryResult[]) {
+const runWith = (steps: LanguageModelV4GenerateResult[], ...results: QueryResult[]) => runThrough("a", steps, ...results);
+
+async function runThrough(accessMethod: AccessMethod, steps: LanguageModelV4GenerateResult[], ...results: QueryResult[]) {
   const model = new MockLanguageModelV4({ doGenerate: steps });
   const runSql = async () => results.shift() ?? { ok: true as const, columns: [], rows: [], cutOff: false, durationMs: 1 };
-  return answerQuestion({ question: "How many buildings?", prompt, model, runSql });
+  return answerQuestion({ question: "How many buildings?", prompt, model, runSql, accessMethod });
 }
 
 describe("buildRunLog", () => {
@@ -90,9 +92,9 @@ describe("buildRunLog", () => {
     expect(log.costUsd).toBeNull();
   });
 
-  it("replaces the prompt with its fingerprint and never contains the context file's text", async () => {
-    const run = await runWith([answer("ok")]);
-    const written = JSON.stringify(buildRunLog("q", meta, run));
+  it.each(ACCESS_METHODS)("replaces the prompt with its fingerprint and never contains the context file's text (%s)", async (accessMethod) => {
+    const run = await runThrough(accessMethod, [sql("SELECT 1", "1"), answer("ok")]);
+    const written = JSON.stringify(buildRunLog("q", { ...meta, accessMethod }, run));
 
     expect(written).toContain(`<prompt sha256:${sha256(prompt)}>`);
     expect(written).not.toContain("Mould risk above 70 %");
@@ -104,8 +106,8 @@ describe("buildRunLog", () => {
     expect(() => buildRunLog("q", meta, run)).toThrow(/context file notes\.md/);
   });
 
-  it("lists every protection event with the layer that caught it, and the failures", async () => {
-    const run = await runWith(
+  it.each(ACCESS_METHODS)("lists every protection event with the layer that caught it, and the failures (%s)", async (accessMethod) => {
+    const run = await runThrough(accessMethod,
       [sql("DELETE FROM reading", "1"), sql("SELECT pg_typeof(1)", "2"), sql("SELECT 1 WHERE false", "3"), sql("SELECT 2", "4"), answer("none")],
       { ok: false, layer: "database", code: "57014", message: "canceling statement due to statement timeout", durationMs: 10_000 },
       { ok: true, columns: ["n"], rows: [], cutOff: false, durationMs: 1 },

@@ -10,6 +10,16 @@ export const MODEL_ROW_CAP = 50;
 /** The model (ADR-003). The same id on Groq and on OpenRouter. */
 export const MODEL_ID = "openai/gpt-oss-20b";
 
+/** (a) the AI layer's own run_sql tool; (b) the same tool through the MCP server (ADR-004). */
+export const ACCESS_METHODS = ["a", "b"] as const;
+export type AccessMethod = (typeof ACCESS_METHODS)[number];
+/** Used when a question doesn't say which one. */
+export const DEFAULT_ACCESS_METHOD: AccessMethod = "a";
+
+/** Is this exactly "a" or "b"? For input from outside (HTTP, command line). */
+export const isAccessMethod = (value: unknown): value is AccessMethod =>
+  ACCESS_METHODS.some((method) => method === value);
+
 export type ModelParameters = {
   temperature: number;
   topP: number;

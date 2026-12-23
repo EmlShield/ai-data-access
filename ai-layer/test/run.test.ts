@@ -20,6 +20,12 @@ const answerStep = (text: string): LanguageModelV4GenerateResult => ({
   warnings: [],
 });
 
+const sqlStep = (sql: string): LanguageModelV4GenerateResult => ({
+  ...answerStep(""),
+  content: [{ type: "tool-call", toolCallId: "1", toolName: "run_sql", input: JSON.stringify({ sql }) }],
+  finishReason: { unified: "tool-calls", raw: undefined },
+});
+
 describe.skipIf(databaseProblem !== undefined)("createAsk (real database, fake model)", () => {
   let pool: Pool;
   beforeAll(() => {
@@ -42,6 +48,22 @@ describe.skipIf(databaseProblem !== undefined)("createAsk (real database, fake m
     expect(JSON.stringify(model.doGenerateCalls[0]?.prompt)).toContain("You answer for customer 2 (customer.customer_id = 2)");
     expect(log.ids).toMatchObject({ questionId: "dev-01", questionSetId: "dev", customerId: 2 });
     expect(written).toHaveLength(1);
+  });
+
+  it.each([[undefined, "a"], ["a", "a"], ["b", "b"]] as const)("access %s: runs and logs the question as (%s)", async (access, expected) => {
+    const model = new MockLanguageModelV4({
+      doGenerate: [sqlStep("SELECT count(*) AS n FROM building WHERE customer_id = 2"), answerStep("Done.")],
+    });
+    const ask = createAsk({ pool, model, writeLog: () => "in-memory" });
+
+    const { log } = await ask("Hvor mange bygninger har jeg?", { customerId: 2, access });
+
+    expect(log.model.accessMethod).toBe(expected);
+    expect(log.attempts).toMatchObject([{ attempt: 1, outcome: "rows" }]);
+    // What was used, not only what was logged: an MCP result reaches the model as content parts, our own as text.
+    const toolMessage = JSON.stringify(model.doGenerateCalls[1]?.prompt.find((m) => m.role === "tool"));
+    expect(toolMessage).toContain(expected === "b" ? '"type":"content"' : '"type":"text"');
+    expect(toolMessage.includes('"type":"content"')).toBe(expected === "b");
   });
 
   it("stops an unknown customer before the model is called, and writes no log", async () => {

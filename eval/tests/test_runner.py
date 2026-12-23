@@ -19,15 +19,19 @@ QUESTIONS = QuestionSet(id="test", questions=[
 class FakeAiLayer:
     """Answers like POST /ask and writes a run log the way the AI layer names it."""
 
-    def __init__(self, runs_dir, fail=()):
+    def __init__(self, runs_dir, fail=(), always_uses=None):
         self.runs_dir, self.fail, self.asked = runs_dir, set(fail), []
+        self.always_uses = always_uses  # an access method, whatever was asked for
+        self.access = []
 
-    def __call__(self, question, question_set_id):
+    def __call__(self, question, question_set_id, access):
         self.asked.append((question.id, question_set_id))
+        self.access.append(access)
         if question.id in self.fail:
             return AskResult(error="HTTP 500: provider down")
         run_id = f"run-{len(self.asked)}"
-        log = {"ids": {"runId": run_id, "questionId": question.id}}
+        log = {"ids": {"runId": run_id, "questionId": question.id},
+               "model": {"accessMethod": self.always_uses or access}}
         (self.runs_dir / f"2026-12-22T10-00-00-000Z_{run_id}.json").write_text(json.dumps(log))
         return AskResult(run_id=run_id)
 
@@ -37,8 +41,8 @@ def read_csv(out_dir):
         return list(csv.DictReader(file))
 
 
-def run(tmp_path, ai, rounds=1, **kwargs):
-    return run_evaluation(QUESTIONS, rounds=rounds, access="a", ask=ai, out_dir=tmp_path / "out",
+def run(tmp_path, ai, rounds=1, access="a", **kwargs):
+    return run_evaluation(QUESTIONS, rounds=rounds, access=access, ask=ai, out_dir=tmp_path / "out",
                           runs_dir=tmp_path / "runs", log=lambda _: None, **kwargs)
 
 
@@ -85,21 +89,38 @@ def test_started_again_it_skips_runs_that_went_well_and_retries_failed_ones(tmp_
 
 
 def test_a_run_log_that_cant_be_found_is_an_error(tmp_path, runs_dir):
-    def ask_without_log(question, question_set_id):
+    def ask_without_log(question, question_set_id, access):
         return AskResult(run_id="no-such-run")
 
     run(tmp_path, ask_without_log)
     assert all("expected one run log" in r["error"] for r in read_csv(tmp_path / "out"))
 
 
-def test_access_b_is_refused_until_it_exists(tmp_path, runs_dir):
-    with pytest.raises(ValueError, match=r"\(b\)"):
-        run_evaluation(QUESTIONS, rounds=1, access="b", ask=FakeAiLayer(runs_dir),
-                       out_dir=tmp_path / "out", runs_dir=runs_dir)
+def test_both_access_methods_can_share_a_results_folder(tmp_path, runs_dir):
+    ai = FakeAiLayer(runs_dir)
+    run(tmp_path, ai, access="a")
+    run(tmp_path, ai, access="b")
+    run(tmp_path, ai, access="b")  # started again: everything is done, nothing is asked
+    assert ai.access == ["a", "a", "b", "b"]
+    assert [(r["question_id"], r["access"], r["error"]) for r in read_csv(tmp_path / "out")] == [
+        ("01", "a", ""), ("02", "a", ""), ("01", "b", ""), ("02", "b", "")]
+
+
+def test_a_run_that_used_another_access_method_is_an_error(tmp_path, runs_dir):
+    run(tmp_path, FakeAiLayer(runs_dir, always_uses="a"), access="b")
+    assert [r["error"] for r in read_csv(tmp_path / "out")] == [
+        "asked for access (b), the run log says (a)"] * 2
+
+
+def test_an_unknown_access_method_is_refused(tmp_path, runs_dir):
+    ai = FakeAiLayer(runs_dir)
+    with pytest.raises(ValueError, match=r"\(c\)"):
+        run(tmp_path, ai, access="c")
+    assert ai.asked == []
 
 
 def test_http_ask_sends_what_the_readme_describes():
-    """POST /ask with question, customerId (a JSON number), questionId and questionSetId."""
+    """POST /ask with question, customerId (a JSON number), the question IDs and access."""
     received = {}
 
     class Handler(BaseHTTPRequestHandler):
@@ -116,16 +137,17 @@ def test_http_ask_sends_what_the_readme_describes():
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.handle_request, daemon=True).start()
     try:
-        result = http_ask(f"http://127.0.0.1:{server.server_port}")(QUESTIONS.questions[0], "test")
+        result = http_ask(f"http://127.0.0.1:{server.server_port}")(
+            QUESTIONS.questions[0], "test", "b")
     finally:
         server.server_close()
     assert result == AskResult(run_id="abc")
     assert received["path"] == "/ask"
     assert received["body"] == {"question": "Hvor mange sensorer?", "customerId": 2,
-                                "questionId": "01", "questionSetId": "test"}
+                                "questionId": "01", "questionSetId": "test", "access": "b"}
 
 
 def test_http_ask_reports_an_ai_layer_that_isnt_running():
-    result = http_ask("http://127.0.0.1:9", timeout_s=2)(QUESTIONS.questions[0], "test")
+    result = http_ask("http://127.0.0.1:9", timeout_s=2)(QUESTIONS.questions[0], "test", "a")
     assert result.run_id is None
     assert "no answer from the AI layer" in result.error
