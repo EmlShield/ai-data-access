@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { app, createApp } from "../src/app.js";
+import { NO_ANSWER, app, createApp } from "../src/app.js";
 import { type Ask, UnknownCustomerError } from "../src/run.js";
 import type { RunLog } from "../src/runlog.js";
 
@@ -19,7 +19,8 @@ describe("POST /ask", () => {
     asked.push({ question, ids });
     if (ids.customerId === 999) throw new UnknownCustomerError(999);
     const log = {
-      answer: "47 buildings.",
+      answer: question === "broken" ? "" : "47 buildings.",
+      modelError: question === "broken" ? { message: "Failed to parse" } : null,
       ids: { runId: "run-1" },
       attempts: [{}],
       protectionEvents: [],
@@ -40,6 +41,13 @@ describe("POST /ask", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ answer: "47 buildings.", runId: "run-1", attempts: 1, protectionEvents: 0, tokens: 240 });
     expect(asked.at(-1)).toEqual({ question: "How many buildings?", ids: { customerId: 2, questionId: "dev-01", questionSetId: "dev" } });
+  });
+
+  it("says there is no answer, with the run ID, when the model wrote a call that can't be read", async () => {
+    const res = await post({ question: "broken", customerId: 2 });
+
+    expect(res.status).toBe(200); // the run is logged and counts: the evaluation must not ask it again
+    expect(await res.json()).toMatchObject({ answer: "", error: NO_ANSWER, runId: "run-1" });
   });
 
   it("passes the access method on", async () => {

@@ -1,6 +1,7 @@
-"""Results as tables: data fetching, tokens, time and cost, with access (a) and (b) kept apart.
+"""Results as tables: data fetching, numbers in the text, tokens, time and cost, with access (a) and
+(b) kept apart.
 
-Run with (after the scoring, see README):
+Run with (after the scoring and the number check, see README):
     python -m evaluation.report --results <results folder>
 
 Writes results.md (tables) and results_per_question.csv into the results folder. Data fetching is
@@ -8,6 +9,10 @@ given as two results (ADR-010 Amendment 1): script only, where a hand check coun
 and with the hand verdicts filled in. Both use the same base, so the difference between them is
 exactly what the hand checks changed. Runs left out (questions the database can't answer) and
 failed runs are not in the base; how many there are is shown.
+
+Numbers in the text (ADR-012 Amendment 2) are given the same two ways, counted per number. Skipped
+numbers are not data, so they are not in the base; how many there are is shown. Without a
+numbers.csv the report has no such part.
 """
 
 import argparse
@@ -20,6 +25,7 @@ from pathlib import Path
 
 from evaluation.runner import RUNS_CSV
 from evaluation.scoring import SCORES_CSV
+from evaluation.text_numbers import NUMBERS_CSV
 
 NOT_IN_BASE = ("left_out", "failed")
 
@@ -49,6 +55,25 @@ def data_fetching(rows: list[dict[str, str]]) -> dict[str, int | float | None]:
         "pct_script": 100 * correct / len(base) if base else None,
         # Only when every hand check has a verdict; otherwise the number would be too low.
         "pct_with_hand": (100 * (correct + hand_correct) / len(base)
+                          if base and not pending else None),
+    }
+
+
+def text_numbers(rows: list[dict[str, str]]) -> dict[str, int | float | None]:
+    """The two results for a group of checked numbers (rows of numbers.csv)."""
+    count = {v: sum(1 for r in rows if r["verdict"] == v)
+             for v in ("found", "wrong", "hand_check", "skipped")}
+    base = count["found"] + count["wrong"] + count["hand_check"]
+    hand = [r["hand_verdict"] for r in rows if r["verdict"] == "hand_check"]
+    pending = sum(1 for verdict in hand if verdict not in ("correct", "wrong"))
+    return {
+        "answers": len({r["run_id"] for r in rows}),
+        "base": base,
+        **count,
+        "hand_pending": pending,
+        "pct_script": 100 * count["found"] / base if base else None,
+        # As in data_fetching: only when every hand check has a verdict.
+        "pct_with_hand": (100 * (count["found"] + hand.count("correct")) / base
                           if base and not pending else None),
     }
 
@@ -102,6 +127,10 @@ def build_report(results_dir: Path) -> str:
     lines += [header.format("access"), "|---" * 10 + "|"]
     for access, rows in sorted(by_access.items()):
         lines.append(_row(f"({access})", data_fetching(rows)))
+    lines += ["", "Runs without an answer, because the model wrote a call that could not be read "
+              "(they count as wrong): " + ", ".join(
+                  f"({access}) {sum(1 for log in access_logs if log.get('modelError'))}"
+                  for access, access_logs in sorted(logs.items())) + "."]
     lines += ["", "## Data fetching per question", "", header.format("question"),
               "|---" * 10 + "|"]
     per_question = []
@@ -110,6 +139,9 @@ def build_report(results_dir: Path) -> str:
         lines.append(_row(f"{qid} ({access})", result))
         per_question.append({"question_id": qid, "access": access, **result})
     _write_csv(results_dir / "results_per_question.csv", per_question)
+
+    if (results_dir / NUMBERS_CSV).exists():
+        lines += _numbers_part(_read(results_dir / NUMBERS_CSV))
 
     lines += ["", "## Per run", "", "p50/p95 by nearest rank."]
     formats = {"time_s": "{:.2f} s", "tokens": "{:,.0f}", "input_tokens": "{:,.0f}",
@@ -122,6 +154,27 @@ def build_report(results_dir: Path) -> str:
             lines.append(f"| {name} | " + " | ".join(
                 f.format(s[k]) for k in ("mean", "p50", "p95", "min", "max", "sum")) + " |")
     return "\n".join(lines) + "\n"
+
+
+def _numbers_part(numbers: list[dict[str, str]]) -> list[str]:
+    """Numbers in the text: one table per access method and one per question."""
+    lines = ["", "## Numbers in the text", "",
+             "Counted per different number in an answer. It says that a number is in the fetched "
+             "data, not that it is on the right building or in the right order."]
+    by_access, by_question = defaultdict(list), defaultdict(list)
+    for r in numbers:
+        by_access[f"({r['access']})"].append(r)
+        by_question[f"{r['question_id']} ({r['access']})"].append(r)
+    for name, groups in (("access", by_access), ("question", by_question)):
+        lines += ["", f"| {name} | answers with numbers | base | found | wrong "
+                  "| hand check (pending) | skipped | script only | with hand checks |",
+                  "|---" * 9 + "|"]
+        for label, rows in sorted(groups.items()):
+            n = text_numbers(rows)
+            lines.append(f"| {label} | {n['answers']} | {n['base']} | {n['found']} | {n['wrong']} "
+                         f"| {n['hand_check']} ({n['hand_pending']}) | {n['skipped']} "
+                         f"| {_pct(n['pct_script'])} | {_pct(n['pct_with_hand'])} |")
+    return lines
 
 
 def _row(label: str, r: dict) -> str:

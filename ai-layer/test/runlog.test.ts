@@ -4,7 +4,7 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LanguageModelV4GenerateResult } from "@ai-sdk/provider";
+import { APICallError, type LanguageModelV4GenerateResult } from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 import { answerQuestion } from "../src/answer.js";
@@ -66,7 +66,7 @@ describe("buildRunLog", () => {
     expect(log.answer).toBe("47 buildings.");
     expect(log.attempts[0]).toMatchObject({ attempt: 1, sql: "SELECT count(*) AS n FROM building" }); // 2. every SQL query
     expect(log.attempts[0]?.result).toMatchObject({ ok: true, rows: [{ n: "47" }] }); // 3. the results
-    expect(log.attempts[0]?.toModel).toBe('1 rows.\n["n"]\n["47"]'); // the text the model got (4. the fixed format for claims: MAS-33)
+    expect(log.attempts[0]?.toModel).toBe('1 rows.\n["n"]\n["47"]'); // the text the model got
     expect(log.model.parameters).toMatchObject({ temperature: 1, reasoningEffort: "medium" }); // 5. parameters
     expect(log.model.accessMethod).toBe("a"); // 6. access method + each model call, in order
     expect(log.modelCalls.map((c) => [c.step, c.finishReason])).toEqual([[1, "tool-calls"], [2, "stop"]]);
@@ -75,12 +75,33 @@ describe("buildRunLog", () => {
     // 7. failures and empty results, 8. protection events: see the next tests
     expect(log.tokens.totalTokens).toBe(240); // 9. tokens
     expect(log.ids).toEqual({ runId: "run-1", questionId: "dev-01", questionSetId: "dev", customerId: 2 }); // 10. IDs
-    expect(log.logVersion).toBe("3");
+    expect(log.logVersion).toBe("6");
+    expect(log.modelError).toBeNull();
     expect(log.startedAt).toMatch(/^\d{4}-\d\d-\d\dT/); // 11. time and prompt version
     expect(typeof log.totalMs).toBe("number");
     expect(typeof log.modelCalls[0]?.timeMs).toBe("number");
     expect(log.prompt.version).toBe("1");
     expect(log.contextFiles).toEqual([{ name: "notes.md", sha256: sha256(contextText) }]); // 12. context files
+  });
+
+  it("logs which of the answer's numbers are in the context files, without the files' text", async () => {
+    const run = await runWith([answer("Risikoen er 6,2 %. Over 70 % er høj.")]);
+    const log = buildRunLog("q", meta, run);
+
+    expect(log.answerNumbers).toEqual([{ number: "6,2", inContext: false }, { number: "70", inContext: true }]);
+    expect(JSON.stringify(log)).not.toContain("counts as high risk");
+  });
+
+  it("logs a run where the model's call can't be read, without the prompt", async () => {
+    const message = "Failed to parse tool call arguments as JSON";
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => { throw new APICallError({ message, url: "u", requestBodyValues: {}, statusCode: 400, responseBody: prompt }); },
+    });
+    const run = await answerQuestion({ question: "q", prompt, model, runSql: async () => ({ ok: true, columns: [], rows: [], cutOff: false, durationMs: 1 }) });
+    const log = buildRunLog("q", meta, run);
+
+    expect(log).toMatchObject({ answer: "", modelError: { message, statusCode: 400 }, answerNumbers: [], costUsd: null });
+    expect(JSON.stringify(log)).not.toContain(contextText);
   });
 
   it("logs host and cost as null, not 0, when the provider doesn't report them (Groq directly)", async () => {

@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from evaluation.report import build_report, data_fetching, percentile, run_stats
+from evaluation.report import build_report, data_fetching, percentile, run_stats, text_numbers
 
 
 def scored(verdict, hand=""):
@@ -30,6 +30,30 @@ def test_no_result_with_hand_checks_while_a_hand_check_has_no_verdict():
 
 def test_a_group_with_only_left_out_runs_has_no_percentage():
     assert data_fetching([scored("left_out")])["pct_script"] is None
+
+
+def number(verdict, hand="", run_id="r1", access="a"):
+    return {"question_id": "01", "access": access, "run_id": run_id, "verdict": verdict,
+            "hand_verdict": hand}
+
+
+def test_numbers_in_the_text_leave_the_skipped_out_of_the_base():
+    result = text_numbers([number("found"), number("found"), number("wrong", run_id="r2"),
+                           number("hand_check", "correct"), number("skipped"), number("skipped")])
+    assert (result["answers"], result["base"], result["skipped"]) == (2, 4, 2)
+    assert result["pct_script"] == 50.0  # 2 of 4: the hand check counts as not correct
+    assert result["pct_with_hand"] == 75.0  # 3 of 4
+
+
+def test_a_hand_check_can_also_be_wrong_and_a_missing_one_gives_no_result():
+    assert text_numbers([number("found"), number("hand_check", "wrong")])["pct_with_hand"] == 50.0
+    result = text_numbers([number("found"), number("hand_check")])
+    assert (result["hand_pending"], result["pct_script"]) == (1, 50.0)
+    assert result["pct_with_hand"] is None
+
+
+def test_only_skipped_numbers_give_no_percentage():
+    assert text_numbers([number("skipped")])["pct_script"] is None
 
 
 def test_percentile_by_nearest_rank():
@@ -70,12 +94,20 @@ def test_the_report_keeps_the_access_methods_apart(tmp_path):
                                         score("", "b", "failed")])
     for run_id, ms in (("r1", 1000), ("r2", 9000)):
         (tmp_path / f"{run_id}.json").write_text(json.dumps(
-            {"totalMs": ms, "tokens": {"totalTokens": 10}, "costUsd": 0.001}))
+            {"totalMs": ms, "tokens": {"totalTokens": 10}, "costUsd": 0.001,
+             "modelError": {"message": "x"} if run_id == "r2" else None}))
 
     report = build_report(tmp_path)
+    assert "Numbers in the text" not in report  # the number check hasn't been run
+    write_csv(tmp_path / "numbers.csv", [number("found"), number("skipped"),
+                                         number("wrong", run_id="r2", access="b")])
+    report = build_report(tmp_path)
 
+    assert "| (a) | 1 | 1 | 1 | 0 | 0 (0) | 1 | 100.0 % | 100.0 % |" in report
+    assert "| 01 (b) | 1 | 1 | 0 | 1 | 0 (0) | 0 | 0.0 % | 0.0 % |" in report
     assert "| 01 (a) | 1 | 1 | 1 | 0 | 0 (0) | 0 | 0 | 100.0 % | 100.0 % |" in report
     assert "| 01 (b) | 2 | 1 | 0 | 1 | 0 (0) | 0 | 1 | 0.0 % | 0.0 % |" in report
+    assert "could not be read (they count as wrong): (a) 0, (b) 1." in report
     part_a, part_b = report.split("### Access (a), n = 1")[1].split("### Access (b), n = 1")
     assert "| time_s | 1.00 s |" in part_a
     assert "| time_s | 9.00 s |" in part_b

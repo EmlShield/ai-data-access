@@ -4,6 +4,7 @@
 // Prints the answer, the tokens and the log file.
 
 import { parseArgs } from "node:util";
+import { NO_ANSWER } from "./app.js";
 import { createPool } from "./db.js";
 import { createModel } from "./model.js";
 import { createAsk } from "./run.js";
@@ -29,7 +30,7 @@ try {
   const ask = createAsk({ pool, model: createModel() });
   const { log, file } = await ask(question, { customerId, questionId: values.id, questionSetId: values.set, access });
 
-  console.log(`\n${log.answer}\n`);
+  console.log(`\n${log.modelError ? `${NO_ANSWER}\n  ${log.modelError.message}` : log.answer}\n`);
   for (const attempt of log.attempts) {
     console.log(`  attempt ${attempt.attempt ?? "-"}: ${attempt.outcome}${attempt.warnings.length ? ` (${attempt.warnings.join(", ")})` : ""}`);
   }

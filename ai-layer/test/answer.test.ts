@@ -1,7 +1,7 @@
 // The model loop with a fake model (no tokens) and a fake database. The fake model plays back scripted
 // steps: each step is either an SQL query (a run_sql call) or a final answer.
 
-import type { LanguageModelV4GenerateResult } from "@ai-sdk/provider";
+import { APICallError, type LanguageModelV4GenerateResult } from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describe, expect, it, vi } from "vitest";
@@ -148,6 +148,36 @@ describe.each(ACCESS_METHODS)("answerQuestion, access (%s)", (accessMethod) => {
     expect(db.ran).toHaveLength(MAX_ATTEMPTS);
     expect(run.attempts.map((a) => a.outcome)).toEqual(["empty", "empty", "empty", "refused_no_attempts_left"]);
     expect(run.answer).toBe("I could not find it.");
+  });
+
+  /** One good query, then an error from the provider. */
+  const failingModel = (message: string, statusCode: number) => {
+    const steps = [async () => sqlStep("SELECT 1", "1"), async () => {
+      throw new APICallError({ message, url: "u", requestBodyValues: {}, statusCode, responseBody: "{}" });
+    }];
+    let call = 0;
+    return new MockLanguageModelV4({ doGenerate: () => steps[Math.min(call++, 1)]!() });
+  };
+
+  // The messages Groq sent in the real runs on 25 Dec 2026.
+  it.each([
+    "[Groq] Upstream error from Groq: Failed to parse tool call arguments as JSON",
+    "[Groq] Upstream error from Groq: Parsing failed. The model generated output that could not be parsed.",
+    "[Groq] Upstream error from Groq: Tool call validation failed: parameters did not match schema",
+  ])("ends the run without an answer, and keeps the SQL and the tokens, when the model's call can't be read: %s", async (message) => {
+    const model = failingModel(message, 400);
+
+    const run = await answerQuestion({ question: "q", prompt, model, accessMethod, runSql: fakeDatabase(rows(1)).runSql });
+
+    expect(run).toMatchObject({ answer: "", modelError: { message, statusCode: 400 } });
+    expect(run.attempts).toHaveLength(1);
+    expect(run.usage).toEqual({ inputTokens: 100, outputTokens: 20, totalTokens: 120 });
+    expect(model.doGenerateCalls).toHaveLength(2); // no second try
+  });
+
+  it("still stops the run on an error that isn't the model's mistake", async () => {
+    await expect(answerQuestion({ question: "q", prompt, model: failingModel("Invalid API key", 401), accessMethod, runSql: fakeDatabase(rows(1)).runSql }))
+      .rejects.toThrow("Invalid API key");
   });
 
   it("sends the parameters from settings.ts to the model", async () => {

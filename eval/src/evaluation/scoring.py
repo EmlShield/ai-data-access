@@ -10,7 +10,8 @@ only the data the queries fetched, not what the answer says (that is the claim c
 Verdicts:
     correct     a successful query matches an accepted reference (or a one-row answer is split
                 over several queries)
-    wrong       no query fetched the answer
+    wrong       no query fetched the answer, or the model wrote a call that could not be read (then
+                there is no answer, ADR-010 Amendment 2)
     hand_check  the script can't decide: more than one column mapping fits, or the answer is only
                 found spread over several queries. Fill in hand_verdict (correct / wrong) in
                 scores.csv; running the scoring again keeps it.
@@ -154,6 +155,8 @@ def successful_queries(log: dict) -> list[tuple[int, Table]]:
 def score_run(question: Question, log: dict, reference: dict[str, Table]) -> Score:
     if question.cannot_answer:
         return Score("left_out", "the database can't answer it; scored only in the text")
+    if log.get("modelError"):  # also when an earlier query was right: the user got no answer
+        return Score("wrong", "no answer: the model wrote a call that could not be read")
     queries = successful_queries(log)
     if not queries:
         return Score("wrong", "no SQL attempt returned rows")
