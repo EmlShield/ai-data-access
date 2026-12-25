@@ -126,6 +126,15 @@ def log(*tables):
     ]}
 
 
+def test_a_call_that_cant_be_read_is_wrong_also_after_a_right_query():
+    run = log(model(["total", "online"], ["335", "304"]))
+    assert score_run(Q1, run, {"main": Q1_REFERENCE}).verdict == "correct"
+    run["modelError"] = {"message": "Failed to parse tool call arguments as JSON"}
+    score = score_run(Q1, run, {"main": Q1_REFERENCE})
+    assert score.verdict == "wrong"
+    assert "could not be read" in score.reason
+
+
 def test_correct_when_one_query_matches():
     score = score_run(Q1, log(model(["total", "online"], ["335", "304"])), {"main": Q1_REFERENCE})
     assert (score.verdict, score.reference, score.attempt) == ("correct", "main", "1")

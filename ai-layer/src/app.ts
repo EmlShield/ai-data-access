@@ -4,6 +4,9 @@ import { isAccessMethod } from "./settings.js";
 
 const EXAMPLE = '{"question": "How many buildings do I have?", "customerId": 2}';
 
+/** The run is logged and counts, so it is a 200 with an error text, not a 500. */
+export const NO_ANSWER = "No answer: the model wrote a database call that could not be read.";
+
 // The AI layer's HTTP app. ask is passed in, so the tests can use a fake model (server.ts passes the real one).
 export function createApp(ask?: Ask) {
   const app = new Hono();
@@ -39,6 +42,7 @@ export function createApp(ask?: Ask) {
       const { log } = await ask(question.trim(), askFor);
       return c.json({
         answer: log.answer,
+        ...(log.modelError ? { error: NO_ANSWER } : {}),
         runId: log.ids.runId,
         attempts: log.attempts.length,
         protectionEvents: log.protectionEvents.length,

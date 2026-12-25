@@ -6,10 +6,11 @@
 // queryAgainAfterRows (settings.ts).
 // The model and the database are passed in, so the tests can use a fake model and spend no tokens.
 
-import { type LanguageModel, type ModelMessage, generateText, isStepCount, tool } from "ai";
+import { type LanguageModel, type LanguageModelUsage, type ModelMessage, type StepResult, type ToolSet, generateText, isStepCount, tool } from "ai";
 import { z } from "zod";
 import type { QueryResult } from "./db.js";
 import { connectSqlMcp } from "./mcp.js";
+import { type ModelError, modelErrorFrom } from "./model-error.js";
 import { type AccessMethod, DEFAULT_ACCESS_METHOD, DEFAULT_PARAMETERS, MAX_ATTEMPTS, type ModelParameters } from "./settings.js";
 import { RUN_SQL_DESCRIPTION, RUN_SQL_INPUT, createSqlSession } from "./sql-tool.js";
 
@@ -47,6 +48,10 @@ export async function answerQuestion({
       ? [{ role: "user", content: question }]
       : [{ role: "user", content: `${prompt}\n\n## Question\n${question}` }];
 
+  // Kept here as they finish, so a run that ends with a model error still has them.
+  const steps: StepResult<ToolSet>[] = [];
+  let modelError: ModelError | undefined;
+
   const result = await generateText({
     model,
     system: parameters.rulesIn === "system" ? prompt : undefined,
@@ -59,6 +64,7 @@ export async function answerQuestion({
     topP: parameters.topP,
     maxOutputTokens: parameters.maxOutputTokens,
     seed: parameters.seed,
+    onStepEnd: (step) => void steps.push(step as unknown as StepResult<ToolSet>),
     // Keep the exact request and response of every model call, for the run log (ADR-004 logging check).
     include: { requestBody: true, responseBody: true },
     // The same parameters for each provider, in its own format; each provider reads only its own key.
@@ -70,6 +76,10 @@ export async function answerQuestion({
         parallel_tool_calls: parameters.parallelToolCalls,
       },
     },
+  }).catch((error: unknown) => {
+    modelError = modelErrorFrom(error);
+    if (!modelError) throw error;
+    return undefined;
   }).finally(() => mcp?.close());
 
   // The run failed, so there is no answer to give: POST /ask answers 500 and the evaluation asks again.
@@ -77,13 +87,23 @@ export async function answerQuestion({
   if (failure) throw new Error(`The database could not be reached: ${failure.message}`, { cause: failure });
 
   return {
-    answer: result.text,
+    /** Empty when there is a modelError. */
+    answer: result?.text ?? "",
+    /** Set when the model wrote a call that can't be read. That call isn't in steps, usage or cost. */
+    modelError,
     startedAt,
     totalMs: Math.round(performance.now() - started),
     attempts: session.attempts,
     /** Every model call with what it sent and got back, in order (for the run log, step 8). */
-    steps: result.steps,
-    usage: result.totalUsage,
+    steps,
+    usage: sumUsage(steps),
     parameters,
   };
+}
+
+/** The tokens of all steps together: the SDK's totalUsage, which a run with a model error doesn't have. */
+function sumUsage(steps: StepResult<ToolSet>[]): Pick<LanguageModelUsage, "inputTokens" | "outputTokens" | "totalTokens"> {
+  const sum = (key: "inputTokens" | "outputTokens" | "totalTokens") =>
+    steps.reduce((total, step) => total + (step.usage[key] ?? 0), 0);
+  return { inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), totalTokens: sum("totalTokens") };
 }

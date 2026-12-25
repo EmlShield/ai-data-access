@@ -14,9 +14,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SqlAttempt, answerQuestion } from "./answer.js";
 import type { ContextFile } from "./context.js";
+import type { ModelError } from "./model-error.js";
+import { answerNumbers } from "./numbers.js";
 import type { AccessMethod } from "./settings.js";
 
-export const RUN_LOG_VERSION = "3"; // 2: provider, host and cost (MAS-39) · 3: customer ID (MAS-48)
+// 2: provider, host and cost (MAS-39) · 3: customer ID (MAS-48) · 4: a claims form, tested and dropped
+// 5: the answer's numbers, and whether they are in the context files (MAS-33)
+// 6: the error when the model wrote a call that can't be read (MAS-33)
+export const RUN_LOG_VERSION = "6";
 
 const DEFAULT_RUNS_DIR = fileURLToPath(new URL("../../runs/", import.meta.url));
 
@@ -90,6 +95,10 @@ export function buildRunLog(question: string, meta: RunMeta, run: Run) {
     totalMs: run.totalMs,
     question,
     answer: run.answer,
+    /** Not null: no answer, and the run counts as wrong (ADR-010). That call's tokens and cost are missing here. */
+    modelError: redact(run.modelError ?? null) as ModelError | null,
+    /** For the number check after the run. Only the number and yes or no, never the context files' text. */
+    answerNumbers: answerNumbers(run.answer, meta.contextFiles.map((file) => file.text)),
     model: { id: meta.modelId, provider: meta.provider, accessMethod: meta.accessMethod, parameters: run.parameters },
     prompt: { version: meta.promptVersion, sha256: sha256(meta.prompt), rulesIn: run.parameters.rulesIn },
     contextFiles: meta.contextFiles.map((file) => ({ name: file.name, sha256: sha256(file.text) })),

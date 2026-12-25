@@ -5,7 +5,9 @@ import type { ContextFile } from "./context.js";
 import type { DatasetWindow } from "./dataset.js";
 import { MAX_ATTEMPTS, MODEL_ROW_CAP } from "./settings.js";
 
-export const PROMPT_VERSION = "2"; // 2: who is asking (MAS-48, ADR-009)
+// 2: who is asking (MAS-48, ADR-009) · 3 and 4: a claims form, tested and dropped (ADR-012 Amendment 2)
+// 5: answer in the question's language (MAS-33)
+export const PROMPT_VERSION = "5";
 
 export type PromptInput = {
   /** The customer asking (simulated login, ADR-009). */
@@ -32,6 +34,7 @@ export function buildSystemPrompt({ customerId, window, schema, contextFiles }: 
 - You have at most ${MAX_ATTEMPTS} attempts. If a query fails or returns no rows, read the message and try again.
 - You see at most ${MODEL_ROW_CAP} rows of a result. Prefer queries that aggregate (count, avg, ...) over listing rows.
 - When you have the result, answer the question in plain words and say which numbers the answer is based on.
+- Answer in the language of the question. A Danish question gets a Danish answer.
 
 ## Who is asking
 - You answer for customer ${customerId} (customer.customer_id = ${customerId}). "My", "our" and "we" mean this customer.

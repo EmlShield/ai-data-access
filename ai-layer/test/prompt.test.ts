@@ -73,6 +73,10 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("at most 50 rows");
   });
 
+  it("asks for the answer in the question's language (ADR-008 Amendment 1)", () => {
+    expect(prompt).toContain("Answer in the language of the question.");
+  });
+
   it("has a version", () => {
     expect(PROMPT_VERSION).toMatch(/^\d+$/);
   });

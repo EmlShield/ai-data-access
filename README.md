@@ -126,7 +126,8 @@ curl -X POST http://localhost:3000/ask -H "content-type: application/json" \
 The answer comes back with the run ID; the full run log is written to `runs/`. `customerId` must be a
 JSON number from 1: missing or invalid gives 400, a customer that doesn't exist gives 404. `access` is
 optional: `"a"` (default) or `"b"`; anything else gives 400. If the database can't be reached, the run
-stops with a 500 and no run log is written, so it can't be mistaken for a wrong answer.
+stops with a 500 and no run log is written, so it can't be mistaken for a wrong answer. If the model itself
+writes a call that can't be read, the run is logged and comes back with an empty answer and an `error`.
 
 ## How the AI layer works
 
@@ -156,7 +157,8 @@ stops with a 500 and no run log is written, so it can't be mistaken for a wrong 
 5. **Database** (`db.ts`): connects as the read-only user `ai_reader`. Every query runs as
    `BEGIN` → `SET LOCAL statement_timeout = '10s'` → the SQL, unchanged → `ROLLBACK`, and at most
    1,000 rows are read. The model sees at most 50 rows of a result.
-6. **Run log** (`runlog.ts`): one JSON file per question with the question and answer, every SQL
+6. **Run log** (`runlog.ts`): one JSON file per question with the question and answer, the
+   numbers in the answer and whether each is in the context files (yes or no), every SQL
    attempt and result, every protection event and the layer that caught it, each model call (request
    and response), tokens, times, parameters and IDs, the provider, and, through OpenRouter, the host that
    served each call and its cost. The prompt is stored only as a SHA-256 fingerprint,
@@ -243,12 +245,25 @@ python -m evaluation.scoring --results ../results/dev-1
 ```
 
 It writes `scores.csv`: one verdict per run, from the data the run's SQL fetched (not the text of
-the answer). `correct`: a successful query matches an accepted reference; `wrong`: none does;
+the answer). `correct`: a successful query matches an accepted reference; `wrong`: none does, or the model wrote a
+call that can't be read, so there is no answer;
 `hand_check`: the script can't decide (more than one way to read the columns fits, or the answer is
 only found spread over several queries); `left_out`: the database can't answer the question. For a
 hand check, write `correct` or `wrong` in its `hand_verdict` column; scoring again keeps it.
 
-**4. Tables:**
+**4. Check the numbers in the answers:**
+
+```sh
+python -m evaluation.text_numbers --results ../results/dev-1
+```
+
+It writes `numbers.csv`: one verdict per different number (or date) in each answer. `found`: it is in the
+rows the run fetched; `skipped`: it isn't data (from the context files, the question, the period or the
+customer's number); `wrong`: a whole number for a value that isn't whole, without "ca."; `hand_check`: the
+script can't find it, so it is calculated or made up. Fill in `hand_verdict` as above. The check only sees
+that a number is in the data, not that it is on the right building or in the right order.
+
+**5. Tables:**
 
 ```sh
 python -m evaluation.report --results ../results/dev-1
@@ -256,7 +271,8 @@ python -m evaluation.report --results ../results/dev-1
 
 It writes `results.md` and `results_per_question.csv`, with the access methods kept apart: the share of
 correct runs per access method and per question, as two results (script only, where a hand check counts
-as not correct, and with the hand verdicts), and tokens, time and cost per run (mean, p50, p95).
+as not correct, and with the hand verdicts), the numbers in the text the same way (if step 4 was run),
+and tokens, time and cost per run (mean, p50, p95).
 
 ## The mock database
 
