@@ -38,13 +38,18 @@ export async function answerQuestion({
   const startedAt = new Date();
   const started = performance.now();
   const search = createSearchSession(searchFiles);
-  const session = createSqlSession({ runSql, queryAgainAfterRows: parameters.queryAgainAfterRows });
+  const session = createSqlSession({
+    runSql,
+    queryAgainAfterRows: parameters.queryAgainAfterRows,
+    // The first rows bring the sections with them. After that, the model can search itself.
+    afterRows: (words) => (search.searches.length === 0 ? `Context files, search "${words}":\n${search.execute(words)}` : ""),
+  });
 
   const ownTools = {
     run_sql: tool({
       description: RUN_SQL_DESCRIPTION,
       inputSchema: z.object(RUN_SQL_INPUT),
-      execute: ({ sql }) => session.execute(sql),
+      execute: ({ sql, search_words }) => session.execute(sql, search_words),
     }),
   };
   const searchTool = {

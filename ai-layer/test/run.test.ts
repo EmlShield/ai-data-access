@@ -31,7 +31,7 @@ const searchStep: LanguageModelV4GenerateResult = {
 
 const sqlStep = (sql: string): LanguageModelV4GenerateResult => ({
   ...answerStep(""),
-  content: [{ type: "tool-call", toolCallId: "1", toolName: "run_sql", input: JSON.stringify({ sql }) }],
+  content: [{ type: "tool-call", toolCallId: "1", toolName: "run_sql", input: JSON.stringify({ sql, search_words: "damp" }) }],
   finishReason: { unified: "tool-calls", raw: undefined },
 });
 

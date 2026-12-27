@@ -32,7 +32,7 @@ function step(content: LanguageModelV4GenerateResult["content"], responseText = 
     response: { id: "r", timestamp: new Date(0), modelId: "fake", body: { choices: [{ message: { content: responseText } }] } },
   };
 }
-const sql = (text: string, id: string) => step([{ type: "tool-call", toolCallId: id, toolName: "run_sql", input: JSON.stringify({ sql: text }) }]);
+const sql = (text: string, id: string) => step([{ type: "tool-call", toolCallId: id, toolName: "run_sql", input: JSON.stringify({ sql: text, search_words: "damp" }) }]);
 const search = (query: string, id: string) =>
   step([{ type: "tool-call", toolCallId: id, toolName: "search_context", input: JSON.stringify({ query }) }]);
 const answer = (text: string) => step([{ type: "text", text }], text);
@@ -68,17 +68,17 @@ describe("buildRunLog", () => {
     expect(log.answer).toBe("47 buildings.");
     expect(log.attempts[0]).toMatchObject({ attempt: 1, sql: "SELECT count(*) AS n FROM building" }); // 2. every SQL query
     expect(log.attempts[0]?.result).toMatchObject({ ok: true, rows: [{ n: "47" }] }); // 3. the results
-    expect(log.attempts[0]?.toModel).toBe('1 rows.\n["n"]\n["47"]'); // the text the model got
+    expect(log.attempts[0]?.toModel).toMatch(/^1 rows\.\n\["n"\]\n\["47"\]\n\nContext files, search "damp":\nNo sections found/); // the text the model got
     expect(log.model.parameters).toMatchObject({ temperature: 1, reasoningEffort: "medium" }); // 5. parameters
     expect(log.model.accessMethod).toBe("a"); // 6. access method + each model call, in order
     expect(log.modelCalls.map((c) => [c.step, c.finishReason])).toEqual([[1, "tool-calls"], [2, "tool-calls"], [3, "stop"]]);
-    expect(log.modelCalls[0]?.toolCalls).toEqual([{ name: "run_sql", input: { sql: "SELECT count(*) AS n FROM building" } }]);
+    expect(log.modelCalls[0]?.toolCalls).toEqual([{ name: "run_sql", input: { sql: "SELECT count(*) AS n FROM building", search_words: "damp" } }]);
     expect(log.modelCalls[2]?.response).toEqual({ choices: [{ message: { content: "47 buildings." } }] });
     // 7. failures and empty results, 8. protection events: see the next tests
     expect(log.tokens.totalTokens).toBe(360); // 9. tokens
     expect(log.ids).toEqual({ runId: "run-1", questionId: "dev-01", questionSetId: "dev", customerId: 2 }); // 10. IDs
     expect(log.logVersion).toBe("7");
-    expect(log).toMatchObject({ searchCount: 1, searches: [{ query: "building", outcome: "none", sections: [] }] });
+    expect(log).toMatchObject({ searchCount: 2, searches: [{ query: "damp", outcome: "none" }, { query: "building", outcome: "none", sections: [] }] });
     expect(log.modelError).toBeNull();
     expect(log.startedAt).toMatch(/^\d{4}-\d\d-\d\dT/); // 11. time and prompt version
     expect(typeof log.totalMs).toBe("number");
@@ -203,6 +203,19 @@ describe("the run log after a search in the context files", () => {
       { role: "tool", content: reference },
       { role: "tool", content: [{ type: "text", text: reference }] },
     ] });
+    expect(JSON.stringify(log)).not.toContain("Risk rose");
+  });
+
+  it.each(ACCESS_METHODS)("never contains the sections under the first rows (%s)", async (accessMethod) => {
+    const query = step([{ type: "tool-call", toolCallId: "1", toolName: "run_sql", input: JSON.stringify({ sql: "SELECT 1", search_words: "humidity" }) }]);
+    const model = new MockLanguageModelV4({ doGenerate: [query, answer("Dry it out.")] });
+    const runSql = async (): Promise<QueryResult> => ({ ok: true, columns: ["n"], rows: [{ n: "1" }], cutOff: false, durationMs: 1 });
+    const run = await answerQuestion({ question: "q", prompt, model, searchFiles, accessMethod, runSql });
+    expect(run.attempts[0]?.toModel).toContain("Risk rose");
+
+    const log = buildRunLog("q", { ...meta, accessMethod }, run);
+
+    expect(log.attempts[0]?.toModel).toMatch(/^1 rows\.[^]*search "humidity":\n<section homes\/a\.md KEY FINDINGS sha256:/);
     expect(JSON.stringify(log)).not.toContain("Risk rose");
   });
 

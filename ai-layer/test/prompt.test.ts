@@ -57,7 +57,7 @@ describe("buildSystemPrompt", () => {
   });
 
   it("says when to search the context files, and not to mention the source (ADR-011)", () => {
-    expect(prompt).toMatch(/needs a judgement or advice .* use the search_context tool\s+after you have the data/);
+    expect(prompt).toMatch(/With every query, also give search_words/);
     expect(prompt).toMatch(/Base every judgement and all advice on the data, the context files below or the sections/);
     expect(prompt).toContain("Don't mention the sections or their titles, unless the question asks for the source.");
   });

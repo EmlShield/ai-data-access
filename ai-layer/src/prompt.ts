@@ -8,8 +8,9 @@ import { MAX_ATTEMPTS, MAX_SEARCHES, MODEL_ROW_CAP } from "./settings.js";
 
 // 2: who is asking (MAS-48, ADR-009) · 3 and 4: a claims form, tested and dropped (ADR-012 Amendment 2)
 // 5: answer in the question's language (MAS-33) · 6: search_context (MAS-49, ADR-011)
-// 7 and 8: a reminder and a forced search, tested and dropped (MAS-49); this is the text of version 6
-export const PROMPT_VERSION = "6";
+// 7 and 8: a reminder and a forced search, tested and dropped (MAS-49)
+// 9: the search words are part of run_sql, and the sections come with the first rows (MAS-49)
+export const PROMPT_VERSION = "9";
 
 export type PromptInput = {
   /** The customer asking (simulated login, ADR-009). */
@@ -35,9 +36,10 @@ export function buildSystemPrompt({ customerId, window, schema, contextFiles }: 
 - Only one SELECT statement per call. You can only read; any change to the data is refused.
 - You have at most ${MAX_ATTEMPTS} attempts. If a query fails or returns no rows, read the message and try again.
 - You see at most ${MODEL_ROW_CAP} rows of a result. Prefer queries that aggregate (count, avg, ...) over listing rows.
-- When the answer needs a judgement or advice (is this good or bad, why, what to do), use the search_context tool
-  after you have the data. Not for questions that only ask for numbers.
-- Search with 2 to 5 English keywords in the singular: "bathroom", not "bathrooms". You have at most ${MAX_SEARCHES} searches.
+- With every query, also give search_words: 2 to 5 English keywords in the singular ("bathroom", not "bathrooms") for
+  what would help you judge the data or give advice. Under the first rows you get the sections of the context
+  files that match them. Ignore sections that don't fit the question.
+- If you need other sections, use the search_context tool. You have at most ${MAX_SEARCHES} searches, and the first rows use one.
 - Base every judgement and all advice on the data, the context files below or the sections you found. If they
   don't support it, say so.
 - Don't mention the sections or their titles, unless the question asks for the source.

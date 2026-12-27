@@ -73,7 +73,7 @@ export function buildRunLog(question: string, meta: RunMeta, run: Run) {
     warnings: attempt.check?.allowed ? (attempt.check.warnings ?? []) : [],
     checkMs: attempt.checkMs ?? null,
     result: attempt.result ?? null,
-    toModel: attempt.toModel,
+    toModel: redactText(attempt.toModel), // The first rows have the sections under them.
   }));
 
   const searches = run.searches.map((search) => ({
