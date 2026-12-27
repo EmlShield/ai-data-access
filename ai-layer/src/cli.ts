@@ -34,6 +34,10 @@ try {
   for (const attempt of log.attempts) {
     console.log(`  attempt ${attempt.attempt ?? "-"}: ${attempt.outcome}${attempt.warnings.length ? ` (${attempt.warnings.join(", ")})` : ""}`);
   }
+  for (const { search, query, outcome, sections } of log.searches) {
+    const result = sections.map((section) => `${section.file} ${section.label}`).join(", ") || outcome;
+    console.log(`  search ${search ?? "-"}: "${query}" -> ${result}`);
+  }
   console.log(`  access: (${log.model.accessMethod})`);
   console.log(`  model calls: ${log.modelCalls.length} · tokens: ${log.tokens.totalTokens ?? "?"} · ${log.totalMs} ms`);
   console.log(`  run log: ${file}`);

@@ -1,11 +1,7 @@
-// The prompt's building blocks: the dataset window, the context files and the prompt itself.
+// The prompt's building blocks: the dataset window and the prompt itself.
 // No database and no model needed.
 
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadContextFiles } from "../src/context.js";
 import { loadDatasetWindow, utcTime } from "../src/dataset.js";
 import { PROMPT_VERSION, buildSystemPrompt } from "../src/prompt.js";
 
@@ -23,24 +19,6 @@ describe("loadDatasetWindow", () => {
     ["not a time", "yesterday"],
   ])("refuses %s", (_name, text) => {
     expect(() => utcTime(text)).toThrow(/UTC/);
-  });
-});
-
-describe("loadContextFiles", () => {
-  it("uses the made-up sample files by default", () => {
-    const names = loadContextFiles().map((file) => file.name);
-    expect(names).toContain("domain-notes.md");
-  });
-
-  it("reads only .md and .txt files, sorted by name", () => {
-    const dir = mkdtempSync(join(tmpdir(), "context-"));
-    writeFileSync(join(dir, "b.md"), "B");
-    writeFileSync(join(dir, "a.txt"), "A");
-    writeFileSync(join(dir, "ignore.json"), "{}");
-    expect(loadContextFiles(dir)).toEqual([
-      { name: "a.txt", text: "A" },
-      { name: "b.md", text: "B" },
-    ]);
   });
 });
 
@@ -71,10 +49,17 @@ describe("buildSystemPrompt", () => {
   it("states the limits from settings.ts", () => {
     expect(prompt).toContain("at most 3 attempts");
     expect(prompt).toContain("at most 50 rows");
+    expect(prompt).toContain("at most 2 searches");
   });
 
   it("asks for the answer in the question's language (ADR-008 Amendment 1)", () => {
     expect(prompt).toContain("Answer in the language of the question.");
+  });
+
+  it("says when to search the context files, and not to mention the source (ADR-011)", () => {
+    expect(prompt).toMatch(/needs a judgement or advice .* use the search_context tool\s+after you have the data/);
+    expect(prompt).toMatch(/Base every judgement and all advice on the data, the context files below or the sections/);
+    expect(prompt).toContain("Don't mention the sections or their titles, unless the question asks for the source.");
   });
 
   it("has a version", () => {

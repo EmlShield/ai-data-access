@@ -7,6 +7,18 @@ export const MAX_ATTEMPTS = 3;
 /** The most rows the model sees from one result (tokens). db.ts reads at most 1,000 (FETCH_CAP). */
 export const MODEL_ROW_CAP = 50;
 
+/** The most searches in the context files per question (ADR-011 Amendment 2). */
+export const MAX_SEARCHES = 2;
+
+/** The most model calls per question: every query and every search is one, plus the final answer. */
+export const MAX_STEPS = MAX_ATTEMPTS + MAX_SEARCHES + 1;
+
+/** The most sections the model gets from one search (ADR-011: a starting value). */
+export const SECTIONS_PER_SEARCH = 3;
+
+/** The only sections a search can return. A label that isn't here is never sent to the model. */
+export const SEARCHED_LABELS: readonly string[] = ["TLDR", "SCOPE", "METHOD", "KEY FINDINGS", "DEFINITIONS"];
+
 /** The model (ADR-003). The same id on Groq and on OpenRouter. */
 export const MODEL_ID = "openai/gpt-oss-20b";
 

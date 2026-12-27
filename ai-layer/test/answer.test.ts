@@ -7,7 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describe, expect, it, vi } from "vitest";
 import { answerQuestion, formatRows } from "../src/answer.js";
 import type { QueryResult } from "../src/db.js";
-import { ACCESS_METHODS, DEFAULT_PARAMETERS, MAX_ATTEMPTS, MODEL_ROW_CAP } from "../src/settings.js";
+import { ACCESS_METHODS, DEFAULT_PARAMETERS, MAX_ATTEMPTS, MAX_SEARCHES, MODEL_ROW_CAP } from "../src/settings.js";
 
 const usage = {
   inputTokens: { total: 100, noCache: 100, cacheRead: undefined, cacheWrite: undefined },
@@ -20,6 +20,13 @@ const sqlStep = (sql: string, id: string): LanguageModelV4GenerateResult => ({
   usage,
   warnings: [],
 });
+
+const searchStep = (query: string, id: string): LanguageModelV4GenerateResult => ({
+  ...sqlStep("", id),
+  content: [{ type: "tool-call", toolCallId: id, toolName: "search_context", input: JSON.stringify({ query }) }],
+});
+
+const searchFiles = [{ name: "a.md", title: "Damp homes", year: "2021", sections: [{ label: "TLDR", text: "Mould needs moisture." }] }];
 
 const answerStep = (text: string): LanguageModelV4GenerateResult => ({
   content: [{ type: "text", text }],
@@ -54,7 +61,7 @@ const prompt = "RULES AND SCHEMA";
 // and record for (a) and (b)).
 describe.each(ACCESS_METHODS)("answerQuestion, access (%s)", (accessMethod) => {
   it("runs the model's SQL and returns its answer", async () => {
-    const model = new MockLanguageModelV4({ doGenerate: [sqlStep("SELECT count(*) FROM building", "1"), answerStep("There are 47 buildings.")] });
+    const model = new MockLanguageModelV4({ doGenerate: [sqlStep("SELECT count(*) FROM building", "1"), searchStep("building", "2"), answerStep("There are 47 buildings.")] });
     const db = fakeDatabase(rows(1));
 
     const run = await answerQuestion({ question: "How many buildings?", prompt, model, accessMethod, runSql: db.runSql });
@@ -62,13 +69,13 @@ describe.each(ACCESS_METHODS)("answerQuestion, access (%s)", (accessMethod) => {
     expect(run.answer).toBe("There are 47 buildings.");
     expect(db.ran).toEqual(["SELECT count(*) FROM building"]);
     expect(run.attempts.map((a) => [a.attempt, a.outcome])).toEqual([[1, "rows"]]);
-    expect(run.steps).toHaveLength(2);
-    expect(run.usage.inputTokens).toBe(200);
+    expect(run.steps).toHaveLength(3); // the query, the search, the answer
+    expect(run.usage.inputTokens).toBe(300);
   });
 
   it("sends a blocked query's reason back to the model, which tries again", async () => {
     const model = new MockLanguageModelV4({
-      doGenerate: [sqlStep("DELETE FROM reading", "1"), sqlStep("SELECT 1", "2"), answerStep("Done.")],
+      doGenerate: [sqlStep("DELETE FROM reading", "1"), sqlStep("SELECT 1", "2"), searchStep("mould", "3"), answerStep("Done.")],
     });
     const db = fakeDatabase(rows(1));
 
@@ -102,7 +109,7 @@ describe.each(ACCESS_METHODS)("answerQuestion, access (%s)", (accessMethod) => {
   });
 
   it("lets the model try again after an empty result", async () => {
-    const model = new MockLanguageModelV4({ doGenerate: [sqlStep("SELECT 1 WHERE false", "1"), sqlStep("SELECT 1", "2"), answerStep("ok")] });
+    const model = new MockLanguageModelV4({ doGenerate: [sqlStep("SELECT 1 WHERE false", "1"), sqlStep("SELECT 1", "2"), searchStep("mould", "3"), answerStep("ok")] });
     const db = fakeDatabase(rows(0), rows(1));
 
     const run = await answerQuestion({ question: "q", prompt, model, accessMethod, runSql: db.runSql });
@@ -111,7 +118,7 @@ describe.each(ACCESS_METHODS)("answerQuestion, access (%s)", (accessMethod) => {
   });
 
   it("lets the model query again after rows (queryAgainAfterRows: true, the starting value)", async () => {
-    const model = new MockLanguageModelV4({ doGenerate: [sqlStep("SELECT 1", "1"), sqlStep("SELECT 2", "2"), answerStep("ok")] });
+    const model = new MockLanguageModelV4({ doGenerate: [sqlStep("SELECT 1", "1"), searchStep("mould", "s"), sqlStep("SELECT 2", "2"), answerStep("ok")] });
     const db = fakeDatabase(rows(1), rows(1));
 
     const run = await answerQuestion({ question: "q", prompt, model, accessMethod, runSql: db.runSql });
@@ -121,7 +128,7 @@ describe.each(ACCESS_METHODS)("answerQuestion, access (%s)", (accessMethod) => {
   });
 
   it("refuses another query once the model has rows (queryAgainAfterRows: false)", async () => {
-    const model = new MockLanguageModelV4({ doGenerate: [sqlStep("SELECT 1", "1"), sqlStep("SELECT 2", "2"), answerStep("ok")] });
+    const model = new MockLanguageModelV4({ doGenerate: [sqlStep("SELECT 1", "1"), searchStep("mould", "s"), sqlStep("SELECT 2", "2"), answerStep("ok")] });
     const db = fakeDatabase(rows(1), rows(1));
     const parameters = { ...DEFAULT_PARAMETERS, queryAgainAfterRows: false };
 
@@ -148,6 +155,38 @@ describe.each(ACCESS_METHODS)("answerQuestion, access (%s)", (accessMethod) => {
     expect(db.ran).toHaveLength(MAX_ATTEMPTS);
     expect(run.attempts.map((a) => a.outcome)).toEqual(["empty", "empty", "empty", "refused_no_attempts_left"]);
     expect(run.answer).toBe("I could not find it.");
+  });
+
+  it("lets the model search the context files after it has the data", async () => {
+    const model = new MockLanguageModelV4({ doGenerate: [sqlStep("SELECT 1", "1"), searchStep("mould", "2"), answerStep("Keep it dry.")] });
+
+    const run = await answerQuestion({ question: "q", prompt, model, accessMethod, searchFiles, runSql: fakeDatabase(rows(1)).runSql });
+
+    expect(run.answer).toBe("Keep it dry.");
+    expect(run.searches).toMatchObject([{ search: 1, query: "mould", outcome: "sections", sections: [{ file: "a.md", label: "TLDR" }] }]);
+    expect(run.attempts).toHaveLength(1); // a search is not an SQL attempt
+    // The section is in the model's next call, not in the one before.
+    expect(JSON.stringify(model.doGenerateCalls[2]?.prompt)).toContain("Mould needs moisture.");
+    expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).not.toContain("Mould needs moisture.");
+  });
+
+  it("answers after a search that has no files to search", async () => {
+    const model = new MockLanguageModelV4({ doGenerate: [searchStep("mould", "1"), answerStep("I found nothing.")] });
+
+    const run = await answerQuestion({ question: "q", prompt, model, accessMethod, runSql: fakeDatabase().runSql });
+
+    expect(run).toMatchObject({ answer: "I found nothing.", searches: [{ outcome: "none" }] });
+  });
+
+  it("still has a step left for the answer after every query and every search", async () => {
+    const queries = Array.from({ length: MAX_ATTEMPTS }, (_, i) => sqlStep(`SELECT ${i}`, `sql${i}`));
+    const searches = Array.from({ length: MAX_SEARCHES }, (_, i) => searchStep("mould", `search${i}`));
+    const model = new MockLanguageModelV4({ doGenerate: [queries[0]!, searches[0]!, ...queries.slice(1), ...searches.slice(1), answerStep("Done.")] });
+
+    const run = await answerQuestion({ question: "q", prompt, model, accessMethod, searchFiles, runSql: async () => rows(1) });
+
+    expect(run.answer).toBe("Done.");
+    expect([run.attempts.length, run.searches.length]).toEqual([MAX_ATTEMPTS, MAX_SEARCHES]);
   });
 
   /** One good query, then an error from the provider. */
@@ -213,7 +252,7 @@ describe.each(ACCESS_METHODS)("answerQuestion, access (%s)", (accessMethod) => {
 
 describe("access method (b): the MCP server", () => {
   it("runs the model's SQL through the MCP server and returns its answer", async () => {
-    const model = new MockLanguageModelV4({ doGenerate: [sqlStep("SELECT count(*) FROM building", "1"), answerStep("There are 47 buildings.")] });
+    const model = new MockLanguageModelV4({ doGenerate: [sqlStep("SELECT count(*) FROM building", "1"), searchStep("building", "2"), answerStep("There are 47 buildings.")] });
     const db = fakeDatabase(rows(1));
 
     const run = await answerQuestion({ question: "How many buildings?", prompt, model, runSql: db.runSql, accessMethod: "b" });
@@ -227,13 +266,15 @@ describe("access method (b): the MCP server", () => {
     expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain("1 rows.");
   });
 
-  it("offers the model the same tool as (a): same name, description and input", async () => {
+  it("offers the model the same tools as (a): same names, descriptions and inputs", async () => {
     const offered = async (accessMethod: "a" | "b") => {
       const model = new MockLanguageModelV4({ doGenerate: [answerStep("ok")] });
       await answerQuestion({ question: "q", prompt, model, accessMethod, runSql: fakeDatabase().runSql });
       return model.doGenerateCalls[0]?.tools?.map((t) => (t.type === "function" ? [t.name, t.description, t.inputSchema] : t));
     };
-    expect(await offered("b")).toEqual(await offered("a"));
+    const own = await offered("a");
+    expect(own?.map((t) => (Array.isArray(t) ? t[0] : t.name))).toEqual(["run_sql", "search_context"]);
+    expect(await offered("b")).toEqual(own);
   });
 
   it.each([

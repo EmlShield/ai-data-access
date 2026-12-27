@@ -3,8 +3,10 @@
 // Context files never end up in a log (CLAUDE.md: real context files stay in context-private/). The
 // prompt, which contains them, is stored as a SHA-256 fingerprint, and every place it appears in a model
 // call is replaced by "<prompt sha256:...>". With PROMPT_VERSION, the schema and the files, the exact
-// prompt can be rebuilt and checked against the fingerprint. A last check refuses to write a log that
-// still contains a context file's text.
+// prompt can be rebuilt and checked against the fingerprint. The sections a search returned are replaced by
+// "<section file label sha256:...>" in the same way (MAS-49). A last check refuses to write a log that still
+// contains the text of a context file or a section. It only finds whole texts: a sentence the model quotes
+// stays in the log.
 //
 // Logs go to runs/ at the top of the code repo (git-ignored), or RUNS_DIR.
 
@@ -16,12 +18,17 @@ import type { SqlAttempt, answerQuestion } from "./answer.js";
 import type { ContextFile } from "./context.js";
 import type { ModelError } from "./model-error.js";
 import { answerNumbers } from "./numbers.js";
+import type { FoundSection, SearchAttempt } from "./search-tool.js";
 import type { AccessMethod } from "./settings.js";
 
 // 2: provider, host and cost (MAS-39) · 3: customer ID (MAS-48) · 4: a claims form, tested and dropped
 // 5: the answer's numbers, and whether they are in the context files (MAS-33)
 // 6: the error when the model wrote a call that can't be read (MAS-33)
-export const RUN_LOG_VERSION = "6";
+// 7: the searches in the context files and the sections they returned (MAS-49)
+export const RUN_LOG_VERSION = "7";
+
+/** A shorter section is only replaced as part of its search result: "2024" would match all over the log. */
+const MIN_SECTION_LENGTH = 40;
 
 const DEFAULT_RUNS_DIR = fileURLToPath(new URL("../../runs/", import.meta.url));
 
@@ -55,7 +62,9 @@ export const sha256 = (text: string) => createHash("sha256").update(text, "utf8"
 
 export function buildRunLog(question: string, meta: RunMeta, run: Run) {
   const promptRef = `<prompt sha256:${sha256(meta.prompt)}>`;
-  const redact = (value: unknown) => replaceEverywhere(value, meta.prompt, promptRef);
+  const replacements: [text: string, reference: string][] = [[meta.prompt, promptRef], ...sectionReplacements(run.searches)];
+  const redactText = (text: string) => replacements.reduce((result, [from, to]) => result.split(from).join(to), text);
+  const redact = (value: unknown) => replaceEverywhere(value, redactText);
 
   const attempts = run.attempts.map((attempt) => ({
     attempt: attempt.attempt ?? null,
@@ -65,6 +74,13 @@ export function buildRunLog(question: string, meta: RunMeta, run: Run) {
     checkMs: attempt.checkMs ?? null,
     result: attempt.result ?? null,
     toModel: attempt.toModel,
+  }));
+
+  const searches = run.searches.map((search) => ({
+    search: search.search ?? null,
+    query: redactText(search.query),
+    outcome: search.outcome,
+    sections: search.sections.map(({ file, label, text }) => ({ file, label, sha256: sha256(text) })),
   }));
 
   const modelCalls = run.steps.map((step, index) => ({
@@ -77,7 +93,7 @@ export function buildRunLog(question: string, meta: RunMeta, run: Run) {
     timeMs: step.performance.stepTimeMs,
     responseTimeMs: step.performance.responseTimeMs,
     tokens: step.usage,
-    toolCalls: step.toolCalls.map((call) => ({ name: call.toolName, input: call.input })),
+    toolCalls: step.toolCalls.map((call) => ({ name: call.toolName, input: redact(call.input) })),
     request: redact(step.request.body ?? null),
     response: redact(step.response.body ?? null),
   }));
@@ -94,14 +110,24 @@ export function buildRunLog(question: string, meta: RunMeta, run: Run) {
     startedAt: run.startedAt.toISOString(),
     totalMs: run.totalMs,
     question,
-    answer: run.answer,
+    answer: redactText(run.answer),
     /** Not null: no answer, and the run counts as wrong (ADR-010). That call's tokens and cost are missing here. */
     modelError: redact(run.modelError ?? null) as ModelError | null,
-    /** For the number check after the run. Only the number and yes or no, never the context files' text. */
-    answerNumbers: answerNumbers(run.answer, meta.contextFiles.map((file) => file.text)),
+    /**
+     * For the number check after the run. Only the number and yes or no, never the context files' text. Only the
+     * text this run got counts: in hundreds of search files, almost any number is there somewhere.
+     */
+    answerNumbers: answerNumbers(run.answer, [
+      ...meta.contextFiles.map((file) => file.text),
+      ...run.searches.flatMap((search) => search.sections).flatMap(({ title, year, text }) => [title, year, text]),
+    ]),
     model: { id: meta.modelId, provider: meta.provider, accessMethod: meta.accessMethod, parameters: run.parameters },
     prompt: { version: meta.promptVersion, sha256: sha256(meta.prompt), rulesIn: run.parameters.rulesIn },
+    /** The data description, which is in every prompt. */
     contextFiles: meta.contextFiles.map((file) => ({ name: file.name, sha256: sha256(file.text) })),
+    /** How many searches ran (a refused one didn't), and what each one returned. */
+    searchCount: searches.filter((search) => search.search !== null).length,
+    searches,
     attempts,
     protectionEvents: run.attempts.flatMap(protectionEvents),
     usesRealClock: attempts.some((attempt) => attempt.warnings.some((w) => w.startsWith("uses the real clock"))),
@@ -111,7 +137,7 @@ export function buildRunLog(question: string, meta: RunMeta, run: Run) {
     modelCalls,
   };
 
-  refuseContextText(log, meta);
+  refuseContextText(log, meta, run.searches);
   return log;
 }
 
@@ -159,35 +185,57 @@ function protectionEvents(attempt: SqlAttempt) {
   return events;
 }
 
-/** Replaces the text everywhere in a value; JSON text inside strings is parsed first, so nothing hides. */
-function replaceEverywhere(value: unknown, text: string, replacement: string): unknown {
+const sectionRef = ({ file, label, text }: FoundSection) => `<section ${file} ${label} sha256:${sha256(text)}>`;
+
+/** What to replace after a search: first each whole result, then each section on its own (the longest first). */
+function sectionReplacements(searches: SearchAttempt[]): [text: string, reference: string][] {
+  const results = searches.filter((search) => search.sections.length > 0);
+  return [
+    ...results.map((search): [string, string] => [search.toModel, search.sections.map(sectionRef).join(" ")]),
+    ...results
+      .flatMap((search) => search.sections)
+      .filter((section) => section.text.length >= MIN_SECTION_LENGTH)
+      .sort((a, b) => b.text.length - a.text.length)
+      .map((section): [string, string] => [section.text, sectionRef(section)]),
+  ];
+}
+
+/** Replaces text in every string in a value; JSON text inside strings is parsed first, so nothing hides. */
+function replaceEverywhere(value: unknown, replaceText: (text: string) => string): unknown {
   if (typeof value === "string") {
     if (/^\s*[[{]/.test(value)) {
       try {
-        return replaceEverywhere(JSON.parse(value), text, replacement);
+        return replaceEverywhere(JSON.parse(value), replaceText);
       } catch {
         // Not JSON after all: treat it as plain text.
       }
     }
-    return value.split(text).join(replacement);
+    return replaceText(value);
   }
-  if (Array.isArray(value)) return value.map((item) => replaceEverywhere(item, text, replacement));
+  if (Array.isArray(value)) return value.map((item) => replaceEverywhere(item, replaceText));
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, replaceEverywhere(item, text, replacement)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, replaceEverywhere(item, replaceText)]));
   }
   return value;
 }
 
-/** The last check before writing: no context file's text and no full prompt may be in the log. */
-function refuseContextText(log: object, meta: RunMeta): void {
+/** The last check before writing: no context file's text, no section and no full prompt may be in the log. */
+function refuseContextText(log: object, meta: RunMeta, searches: SearchAttempt[]): void {
   const written = JSON.stringify(log);
   const asWritten = (text: string) => JSON.stringify(text).slice(1, -1);
+  // Also as it looks in JSON text inside a string, where it is escaped twice.
+  const contains = (text: string) => written.includes(asWritten(text)) || written.includes(asWritten(asWritten(text)));
   for (const file of meta.contextFiles) {
-    if (file.text.trim() && written.includes(asWritten(file.text.trim()))) {
+    if (file.text.trim() && contains(file.text.trim())) {
       throw new Error(`Run log not written: it contains the text of the context file ${file.name}.`);
     }
   }
-  if (written.includes(asWritten(meta.prompt))) {
+  for (const { file, label, text } of searches.flatMap((search) => search.sections)) {
+    if (text.length >= MIN_SECTION_LENGTH && contains(text)) {
+      throw new Error(`Run log not written: it contains the section ${label} of the context file ${file}.`);
+    }
+  }
+  if (contains(meta.prompt)) {
     throw new Error("Run log not written: it contains the full prompt.");
   }
 }
