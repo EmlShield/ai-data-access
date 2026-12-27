@@ -16,8 +16,8 @@ import { RUN_SQL_DESCRIPTION, RUN_SQL_INPUT, type SqlSession } from "./sql-tool.
 /** The MCP server for one question. */
 function createSqlMcpServer(session: SqlSession): McpServer {
   const server = new McpServer({ name: "ai-layer-database", version: "1.0.0" });
-  server.registerTool("run_sql", { description: RUN_SQL_DESCRIPTION, inputSchema: RUN_SQL_INPUT }, async ({ sql }) => ({
-    content: [{ type: "text", text: await session.execute(sql) }],
+  server.registerTool("run_sql", { description: RUN_SQL_DESCRIPTION, inputSchema: RUN_SQL_INPUT }, async ({ sql, search_words }) => ({
+    content: [{ type: "text", text: await session.execute(sql, search_words) }],
   }));
   return server;
 }

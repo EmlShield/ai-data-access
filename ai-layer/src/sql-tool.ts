@@ -10,7 +10,11 @@ import { MAX_ATTEMPTS, MODEL_ROW_CAP } from "./settings.js";
 /** What the model is told about the tool. Shared, so (a) and (b) describe it in the same words. */
 export const RUN_SQL_DESCRIPTION =
   "Run one PostgreSQL SELECT statement on the database. Returns the rows, or why it failed.";
-export const RUN_SQL_INPUT = { sql: z.string().describe("One PostgreSQL SELECT statement") };
+export const RUN_SQL_INPUT = {
+  sql: z.string().describe("One PostgreSQL SELECT statement"),
+  // Asked for here and not in a call of its own: the model always writes SQL, but almost never searched (MAS-49).
+  search_words: z.string().describe("2 to 5 English keywords in the singular, to search the context files with"),
+};
 
 /** What happened to one run_sql call, in order. Becomes part of the run log (step 8). */
 export type SqlAttempt = {
@@ -29,8 +33,8 @@ export type SqlAttempt = {
 export type SqlSession = {
   /** Every call so far, in order (for the run log). */
   attempts: SqlAttempt[];
-  /** Handles one SQL string from the model and returns the text that goes back to it. */
-  execute: (sql: string) => Promise<string>;
+  /** Handles one run_sql call from the model and returns the text that goes back to it. */
+  execute: (sql: string, searchWords: string) => Promise<string>;
   /**
    * Set when the database couldn't be reached (not an SQL error: those go back to the model). The run must
    * then stop as failed, or an answer without data would look like the model's mistake.
@@ -39,9 +43,11 @@ export type SqlSession = {
 };
 
 /** One session per question: it remembers the attempts and whether the model already has rows. */
-export function createSqlSession({ runSql, queryAgainAfterRows }: {
+export function createSqlSession({ runSql, queryAgainAfterRows, afterRows = () => "" }: {
   runSql: (sql: string) => Promise<QueryResult>;
   queryAgainAfterRows: boolean;
+  /** Text to add under the rows, or "" for none. Gets the search words the model wrote. */
+  afterRows?: (searchWords: string) => string;
 }): SqlSession {
   const attempts: SqlAttempt[] = [];
   let haveRows = false;
@@ -52,7 +58,7 @@ export function createSqlSession({ runSql, queryAgainAfterRows }: {
     return attempt.toModel;
   };
 
-  const execute = async (sql: string) => {
+  const execute = async (sql: string, searchWords: string) => {
     if (haveRows && !queryAgainAfterRows) {
       return record({ attempt: undefined, sql, outcome: "refused_have_rows",
         toModel: "Not run: you already have a result. Answer the question from it now." });
@@ -88,7 +94,8 @@ export function createSqlSession({ runSql, queryAgainAfterRows }: {
         toModel: "The query ran but returned 0 rows. Check the filters, joins and times, and try again." });
     }
     haveRows = true;
-    return record({ attempt, sql, outcome: "rows", check, checkMs, result, toModel: formatRows(result) });
+    return record({ attempt, sql, outcome: "rows", check, checkMs, result,
+      toModel: [formatRows(result), afterRows(searchWords)].filter(Boolean).join("\n\n") });
   };
 
   return { attempts, execute, failure: () => failure };

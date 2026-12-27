@@ -18,15 +18,16 @@ describe("POST /ask", () => {
   const fakeAsk: Ask = async (question, ids) => {
     asked.push({ question, ids });
     if (ids.customerId === 999) throw new UnknownCustomerError(999);
+    const answer = question === "broken" ? "" : "47 buildings.";
     const log = {
-      answer: question === "broken" ? "" : "47 buildings.",
+      answer: "the logged answer, which can have references instead of quotes",
       modelError: question === "broken" ? { message: "Failed to parse" } : null,
       ids: { runId: "run-1" },
       attempts: [{}],
       protectionEvents: [],
       tokens: { totalTokens: 240 },
     } as unknown as RunLog;
-    return { log, file: "runs/run-1.json" };
+    return { answer, log, file: "runs/run-1.json" };
   };
   const post = (body: unknown) =>
     createApp(fakeAsk).request("/ask", {

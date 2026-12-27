@@ -99,6 +99,11 @@ class Item:
     customer: bool = False  # written as a customer's number
 
 
+# What the AI layer writes in the log instead of text from the context files. Its digits (a file
+# name, a sha256) are not numbers in the answer.
+REFERENCE = re.compile(r"<(?:section|quote|prompt) [^<>]*>")
+
+
 def _date_parts(match: re.Match) -> DateParts | None:
     groups = match.groupdict()
     month = (MONTHS[groups["month"][:3].lower()] if groups.get("month")
@@ -120,7 +125,7 @@ def _take(text: str, pattern: re.Pattern, found: list[re.Match]) -> str:
 def read_text(text: str, names: Iterable[str] = ()) -> tuple[list[Item], list[Item]]:
     """The names (row values with a digit in them, like "8. th") and the dates and numbers written
     in a text. List numbering is left out."""
-    text = text.translate(SAME_LENGTH)
+    text = _take(text.translate(SAME_LENGTH), REFERENCE, [])
     named, items = [], []
     for name in sorted(set(names), key=len, reverse=True):  # the longest first: "18. th", "8. th"
         matches: list[re.Match] = []

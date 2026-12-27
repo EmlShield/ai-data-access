@@ -4,7 +4,7 @@
 import type { LanguageModel } from "ai";
 import type pg from "pg";
 import { answerQuestion } from "./answer.js";
-import { loadContextFiles } from "./context.js";
+import { loadContextFiles, loadSearchFiles } from "./context.js";
 import { loadDatasetWindow } from "./dataset.js";
 import { customerExists, runQuery } from "./db.js";
 import { PROMPT_VERSION, buildSystemPrompt } from "./prompt.js";
@@ -20,7 +20,12 @@ export type AskFor = {
   /** How the model reaches the database: (a) our own tool (default), (b) the MCP server. */
   access?: AccessMethod;
 };
-export type Ask = (question: string, askFor: AskFor) => Promise<{ log: RunLog; file: string }>;
+export type Ask = (question: string, askFor: AskFor) => Promise<{
+  /** For the person who asked. In the log, quotes from the context files are replaced. */
+  answer: string;
+  log: RunLog;
+  file: string;
+}>;
 
 /** The customer isn't in the database: nothing was sent to the model and no run log was written. */
 export class UnknownCustomerError extends Error {
@@ -36,6 +41,7 @@ export function createAsk({ pool, model, writeLog = writeRunLog }: {
   writeLog?: (log: RunLog) => string;
 }): Ask {
   const schema = schemaLoader(pool);
+  const searchFiles = loadSearchFiles(); // Once, at start: there can be hundreds.
 
   return async (question, { customerId, questionId, questionSetId, access = DEFAULT_ACCESS_METHOD }) => {
     // First, before anything costs: an unknown customer never reaches the model.
@@ -49,7 +55,7 @@ export function createAsk({ pool, model, writeLog = writeRunLog }: {
       contextFiles,
     });
 
-    const run = await answerQuestion({ question, prompt, model, runSql: (sql) => runQuery(pool, sql), accessMethod: access });
+    const run = await answerQuestion({ question, prompt, model, runSql: (sql) => runQuery(pool, sql), searchFiles, accessMethod: access });
 
     const log = buildRunLog(question, {
       questionId: questionId ?? "adhoc",
@@ -62,6 +68,6 @@ export function createAsk({ pool, model, writeLog = writeRunLog }: {
       prompt,
       contextFiles,
     }, run);
-    return { log, file: writeLog(log) };
+    return { answer: run.answer, log, file: writeLog(log) };
   };
 }

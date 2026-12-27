@@ -28,11 +28,15 @@ if (!question || !Number.isSafeInteger(customerId) || customerId < 1 || (access 
 const pool = createPool();
 try {
   const ask = createAsk({ pool, model: createModel() });
-  const { log, file } = await ask(question, { customerId, questionId: values.id, questionSetId: values.set, access });
+  const { answer, log, file } = await ask(question, { customerId, questionId: values.id, questionSetId: values.set, access });
 
-  console.log(`\n${log.modelError ? `${NO_ANSWER}\n  ${log.modelError.message}` : log.answer}\n`);
+  console.log(`\n${log.modelError ? `${NO_ANSWER}\n  ${log.modelError.message}` : answer}\n`);
   for (const attempt of log.attempts) {
     console.log(`  attempt ${attempt.attempt ?? "-"}: ${attempt.outcome}${attempt.warnings.length ? ` (${attempt.warnings.join(", ")})` : ""}`);
+  }
+  for (const { search, query, outcome, sections } of log.searches) {
+    const result = sections.map((section) => `${section.file} ${section.label}`).join(", ") || outcome;
+    console.log(`  search ${search ?? "-"}: "${query}" -> ${result}`);
   }
   console.log(`  access: (${log.model.accessMethod})`);
   console.log(`  model calls: ${log.modelCalls.length} · tokens: ${log.tokens.totalTokens ?? "?"} · ${log.totalMs} ms`);
