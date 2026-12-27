@@ -4,9 +4,9 @@
 // prompt, which contains them, is stored as a SHA-256 fingerprint, and every place it appears in a model
 // call is replaced by "<prompt sha256:...>". With PROMPT_VERSION, the schema and the files, the exact
 // prompt can be rebuilt and checked against the fingerprint. The sections a search returned are replaced by
-// "<section file label sha256:...>" in the same way (MAS-49). A last check refuses to write a log that still
-// contains the text of a context file or a section. It only finds whole texts: a sentence the model quotes
-// stays in the log.
+// "<section file label sha256:...>" in the same way, and a sentence the model quotes from one by
+// "<quote file label>" (MAS-49). A last check refuses to write a log that still contains any of these. It
+// can't find a sentence that is reworded, translated or shorter than MIN_LENGTH.
 //
 // Logs go to runs/ at the top of the code repo (git-ignored), or RUNS_DIR.
 
@@ -27,8 +27,8 @@ import type { AccessMethod } from "./settings.js";
 // 7: the searches in the context files and the sections they returned (MAS-49)
 export const RUN_LOG_VERSION = "7";
 
-/** A shorter section is only replaced as part of its search result: "2024" would match all over the log. */
-const MIN_SECTION_LENGTH = 40;
+/** Shorter sections and sentences are not replaced on their own: "2024" would match all over the log. */
+const MIN_LENGTH = 40;
 
 const DEFAULT_RUNS_DIR = fileURLToPath(new URL("../../runs/", import.meta.url));
 
@@ -63,7 +63,11 @@ export const sha256 = (text: string) => createHash("sha256").update(text, "utf8"
 export function buildRunLog(question: string, meta: RunMeta, run: Run) {
   const promptRef = `<prompt sha256:${sha256(meta.prompt)}>`;
   const replacements: [text: string, reference: string][] = [[meta.prompt, promptRef], ...sectionReplacements(run.searches)];
-  const redactText = (text: string) => replacements.reduce((result, [from, to]) => result.split(from).join(to), text);
+  const quotes = quotableSentences(run.searches);
+  const redactText = (text: string) => {
+    const withoutSections = replacements.reduce((result, [from, to]) => result.split(from).join(to), text);
+    return quotes.reduce((result, { pattern, reference }) => result.replace(pattern, () => reference), withoutSections);
+  };
   const redact = (value: unknown) => replaceEverywhere(value, redactText);
 
   const attempts = run.attempts.map((attempt) => ({
@@ -138,6 +142,7 @@ export function buildRunLog(question: string, meta: RunMeta, run: Run) {
   };
 
   refuseContextText(log, meta, run.searches);
+  refuseQuotes(log, quotes);
   return log;
 }
 
@@ -194,10 +199,48 @@ function sectionReplacements(searches: SearchAttempt[]): [text: string, referenc
     ...results.map((search): [string, string] => [search.toModel, search.sections.map(sectionRef).join(" ")]),
     ...results
       .flatMap((search) => search.sections)
-      .filter((section) => section.text.length >= MIN_SECTION_LENGTH)
+      .filter((section) => section.text.length >= MIN_LENGTH)
       .sort((a, b) => b.text.length - a.text.length)
       .map((section): [string, string] => [section.text, sectionRef(section)]),
   ];
+}
+
+type Quote = { pattern: RegExp; reference: string; file: string; label: string };
+
+/** Every sentence of the sections the model got, the longest first, without list marks and the final full stop. */
+function quotableSentences(searches: SearchAttempt[]): Quote[] {
+  return searches
+    .flatMap((search) => search.sections)
+    .flatMap(({ file, label, text }) => text
+      .split(/\n|(?<=[.!?])\s+/)
+      .map((sentence) => ({ file, label, sentence: sentence.trim().replace(/^[-*•]\s+/, "").replace(/[.!?:;]+$/, "") })))
+    .filter(({ sentence }) => sentence.length >= MIN_LENGTH)
+    .sort((a, b) => b.sentence.length - a.sentence.length)
+    .map(({ file, label, sentence }) => ({ file, label, pattern: looseMatch(sentence), reference: `<quote ${file} ${label}>` }));
+}
+
+/** Characters a model writes in its own way: in a real run it quoted "CO2" as "CO₂". */
+const SAME_CHARACTERS = ["-‐‑‒–—−", "'’‘", "\"“”„«»", ..."0123456789".split("").map((digit) => digit + "₀₁₂₃₄₅₆₇₈₉"[Number(digit)])];
+
+/** Finds the sentence whatever its capital letters, spaces, dashes, quotation marks and subscripts. */
+function looseMatch(sentence: string): RegExp {
+  const pattern = sentence
+    .split(/\s+/)
+    .map((word) => [...word]
+      .map((character) => SAME_CHARACTERS.find((same) => same.includes(character)) ?? character)
+      .map((same) => `[${same.replace(/[\\\]^-]/g, "\\$&")}]`)
+      .join(""))
+    .join("\\s+");
+  return new RegExp(pattern, "giu");
+}
+
+/** The last check for quotes: looks in every string, also in JSON text inside a string. */
+function refuseQuotes(log: object, quotes: Quote[]): void {
+  replaceEverywhere(log, (text) => {
+    const quote = quotes.find(({ pattern }) => text.search(pattern) >= 0);
+    if (quote) throw new Error(`Run log not written: it quotes the section ${quote.label} of the context file ${quote.file}.`);
+    return text;
+  });
 }
 
 /** Replaces text in every string in a value; JSON text inside strings is parsed first, so nothing hides. */
@@ -231,7 +274,7 @@ function refuseContextText(log: object, meta: RunMeta, searches: SearchAttempt[]
     }
   }
   for (const { file, label, text } of searches.flatMap((search) => search.sections)) {
-    if (text.length >= MIN_SECTION_LENGTH && contains(text)) {
+    if (text.length >= MIN_LENGTH && contains(text)) {
       throw new Error(`Run log not written: it contains the section ${label} of the context file ${file}.`);
     }
   }

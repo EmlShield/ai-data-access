@@ -39,9 +39,9 @@ export function createApp(ask?: Ask) {
     };
 
     try {
-      const { log } = await ask(question.trim(), askFor);
+      const { answer, log } = await ask(question.trim(), askFor);
       return c.json({
-        answer: log.answer,
+        answer,
         ...(log.modelError ? { error: NO_ANSWER } : {}),
         runId: log.ids.runId,
         attempts: log.attempts.length,

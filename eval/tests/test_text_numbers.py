@@ -87,6 +87,12 @@ def test_dates(answer, expected):
     assert verdicts(answer) == expected
 
 
+def test_digits_in_a_reference_to_a_context_file_are_not_numbers():
+    text = ("6,2 % <quote homes/2021-a.md KEY FINDINGS> og <section b7.md TLDR sha256:4f2a99> "
+            "men 77 dage")
+    assert verdicts(text) == {"6,2": "found", "77": "hand_check"}
+
+
 def test_rows_come_before_the_context_files():
     # 25 is in both. 60 is only in the context: skipped, although it may be used wrong (known gap).
     assert verdicts("Bygning 25 har 60 %", context=("25", "60")) == {"25": "found", "60": "skipped"}

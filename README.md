@@ -94,8 +94,9 @@ npm ci
   `OPENROUTER_API_KEY=...` (it needs credits).
 - `groq`: Groq directly. The free tier is enough to try it. Put your key in `.env` as `GROQ_API_KEY=...`.
 
-Only the question, the prompt (rules, the mock schema and the context file) and the query results are
-sent, to OpenRouter and Groq or to Groq alone.
+Only the question, the prompt (rules, the mock schema and the context file), the query results and the
+sections found in your own context files (if you use any, see below) are sent, to OpenRouter and Groq or to
+Groq alone.
 
 ## Ask a question
 
@@ -129,6 +130,35 @@ optional: `"a"` (default) or `"b"`; anything else gives 400. If the database can
 stops with a 500 and no run log is written, so it can't be mistaken for a wrong answer. If the model itself
 writes a call that can't be read, the run is logged and comes back with an empty answer and an `error`.
 
+### Search your own context files (optional)
+
+The AI layer can also search a folder of text files with domain knowledge, e.g. research summaries, to
+support its judgements and advice. Set `CONTEXT_DIR` to the folder before you start the AI layer or run
+`npm run ask`; `context-private/` is git-ignored for this. Without it, everything works, and a search finds nothing.
+
+- macOS / Linux: `export CONTEXT_DIR=/path/to/folder`
+- Windows (PowerShell): `$env:CONTEXT_DIR = "C:\path\to\folder"`
+
+All `.md` and `.txt` files are read, also in subfolders. A file has a header and sections. A section
+starts with a label: a line of its own in capital letters.
+
+```
+title: Mould in homes
+year: 2021
+
+TLDR
+Mould grows where it stays damp.
+
+KEY FINDINGS
+- ...
+
+KEYWORDS
+mould, humidity
+```
+
+A search returns only the sections TLDR, SCOPE, METHOD, KEY FINDINGS and DEFINITIONS (`SEARCHED_LABELS` in
+`settings.ts`), with the file's title and year. KEYWORDS decides between sections that match equally well.
+
 ## How the AI layer works
 
 1. **Customer** (`run.ts`): every question carries the customer asking (`customerId`), a simulated
@@ -138,10 +168,11 @@ writes a call that can't be read, the run is logged and comes back with an empty
    the database enforces this. The model adds the customer filter itself, so a query without it can
    read other customers' data. A real system needs row-level security in PostgreSQL on top.
 2. **Prompt** (`ai-layer/src/prompt.ts`): the rules, the dataset's fixed "now" from `dataset.json`,
-   the schema read live from the database, and the context files (`context-sample/`, or the folder in
-   `CONTEXT_DIR`). `PROMPT_VERSION` goes up whenever the text changes.
-3. **Model loop** (`answer.ts`): the model gets one tool, `run_sql`. At most 3 attempts per question.
-   Starting parameters are in `settings.ts`. The tool comes from one of two **access methods**:
+   the schema read live from the database, and the data description in `context-sample/`.
+   `PROMPT_VERSION` goes up whenever the text changes.
+3. **Model loop** (`answer.ts`): the model gets two tools, `run_sql` and `search_context` (point 4). At most
+   3 SQL attempts and 2 searches per question. Starting parameters are in `settings.ts`. `run_sql` comes from
+   one of two **access methods**:
    - **(a)** the AI layer's own tool.
    - **(b)** a small MCP server (`mcp.ts`), built with the MCP TypeScript SDK. Each question gets its own
      server and client inside the AI layer, connected in memory. No port is opened, so MCP clients outside
@@ -149,20 +180,27 @@ writes a call that can't be read, the run is logged and comes back with an empty
 
    Both pass the SQL to the same code (`sql-tool.ts`), which counts the attempts, runs the SQL check and
    the query, and records what happened. So both have the same protection, limits and log.
-4. **SQL check** (`check.ts`): PostgreSQL's own parser (`libpg-query`) reads the SQL; the check allows
+4. **Context search** (`context.ts`, `search-tool.ts`): keyword search in the files in `CONTEXT_DIR`. A
+   section gets one point for each different search word in it, and the best 3 are returned. The model writes
+   the search words in the same call as the SQL (`search_words`), and the sections come back under the first rows. In
+   tests with the real model, it almost never searched when that was a call of its own. It can use
+   `search_context` for one more search.
+5. **SQL check** (`check.ts`): PostgreSQL's own parser (`libpg-query`) reads the SQL; the check allows
    exactly one SELECT and walks the whole tree to block writes (also hidden in `WITH`), `SELECT INTO`,
    `FOR UPDATE` and a blocklist of functions (e.g. `set_config`). It notices, without blocking, when
    the model uses the real clock (`NOW()`, `CURRENT_DATE`, ...). A block goes back to the model as a
    message, so it can try again.
-5. **Database** (`db.ts`): connects as the read-only user `ai_reader`. Every query runs as
+6. **Database** (`db.ts`): connects as the read-only user `ai_reader`. Every query runs as
    `BEGIN` → `SET LOCAL statement_timeout = '10s'` → the SQL, unchanged → `ROLLBACK`, and at most
    1,000 rows are read. The model sees at most 50 rows of a result.
-6. **Run log** (`runlog.ts`): one JSON file per question with the question and answer, the
-   numbers in the answer and whether each is in the context files (yes or no), every SQL
-   attempt and result, every protection event and the layer that caught it, each model call (request
+7. **Run log** (`runlog.ts`): one JSON file per question with the question and answer, the
+   numbers in the answer and whether each is in the context the model got (yes or no), every SQL
+   attempt and result, every search and the sections it returned (file, label and SHA-256), every protection event and the layer that caught it, each model call (request
    and response), tokens, times, parameters and IDs, the provider, and, through OpenRouter, the host that
-   served each call and its cost. The prompt is stored only as a SHA-256 fingerprint,
-   so context files never end up in a log.
+   served each call and its cost. The prompt is stored only as a SHA-256 fingerprint.
+   Sections are replaced by a reference, and so are sentences of 40 characters or more that the model copies from
+   them; the person asking still gets the answer as it was written. **Limitation:** a sentence the model
+   translates, rewords or shortens stays in the log, so read the logs before sharing them.
 
 The protection is layered: the SQL check is a filter; the read-only user, `SET LOCAL` and `ROLLBACK`
 are the guarantee behind it.
@@ -258,7 +296,7 @@ python -m evaluation.text_numbers --results ../results/dev-1
 ```
 
 It writes `numbers.csv`: one verdict per different number (or date) in each answer. `found`: it is in the
-rows the run fetched; `skipped`: it isn't data (from the context files, the question, the period or the
+rows the run fetched; `skipped`: it isn't data (from the context the model got, the question, the period or the
 customer's number); `wrong`: a whole number for a value that isn't whole, without "ca."; `hand_check`: the
 script can't find it, so it is calculated or made up. Fill in `hand_verdict` as above. The check only sees
 that a number is in the data, not that it is on the right building or in the right order.

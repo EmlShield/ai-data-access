@@ -20,7 +20,12 @@ export type AskFor = {
   /** How the model reaches the database: (a) our own tool (default), (b) the MCP server. */
   access?: AccessMethod;
 };
-export type Ask = (question: string, askFor: AskFor) => Promise<{ log: RunLog; file: string }>;
+export type Ask = (question: string, askFor: AskFor) => Promise<{
+  /** For the person who asked. In the log, quotes from the context files are replaced. */
+  answer: string;
+  log: RunLog;
+  file: string;
+}>;
 
 /** The customer isn't in the database: nothing was sent to the model and no run log was written. */
 export class UnknownCustomerError extends Error {
@@ -63,6 +68,6 @@ export function createAsk({ pool, model, writeLog = writeRunLog }: {
       prompt,
       contextFiles,
     }, run);
-    return { log, file: writeLog(log) };
+    return { answer: run.answer, log, file: writeLog(log) };
   };
 }

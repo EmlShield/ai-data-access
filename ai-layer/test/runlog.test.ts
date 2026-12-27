@@ -226,11 +226,29 @@ describe("the run log after a search in the context files", () => {
     expect(JSON.stringify(log)).not.toContain("Risk rose");
   });
 
+  it.each([
+    ["word for word", "Risk rose when humidity stayed above 83 % for weeks"],
+    ["with other spaces, dashes, capitals and subscripts", "**risk rose  when humidity\u202fstayed above ₈3\u00a0% for weeks**"],
+  ])("replaces one quoted sentence, in the answer and in the model's response (%s)", async (_name, quote) => {
+    const log = await logAfterSearch(`Act soon. "${quote}." Then wait.`);
+
+    expect(log.answer.replaceAll("*", "")).toBe('Act soon. "<quote homes/a.md KEY FINDINGS>." Then wait.');
+    expect(JSON.stringify(log.modelCalls)).toContain("<quote homes/a.md KEY FINDINGS>");
+    expect(JSON.stringify(log)).not.toMatch(/humidity\s+stayed/i);
+  });
+
+  it("doesn't replace a short sentence or a reworded one (a known limit)", async () => {
+    const text = 'It says "dry it out" first. When humidity was above 83 % for weeks, risk rose.';
+    expect((await logAfterSearch(text)).answer).toBe(text);
+  });
+
   it("refuses to build a log that still contains a section, and doesn't put its text in the error", async () => {
     // The question isn't replaced, so it stands in for a place the replacement misses.
     const error = await logAfterSearch("ok", { question: findings }).catch((e: Error) => e);
     expect(error).toMatchObject({ message: "Run log not written: it contains the section KEY FINDINGS of the context file homes/a.md." });
-    // The same, hidden as JSON text inside a string.
+    const quoted = await logAfterSearch("ok", { question: "Is it true that risk rose when humidity stayed above 83 % for weeks?" }).catch((e: Error) => e);
+    expect(quoted).toMatchObject({ message: "Run log not written: it quotes the section KEY FINDINGS of the context file homes/a.md." });
+    // The whole section, hidden as JSON text inside a string.
     await expect(logAfterSearch("ok", { question: `x ${JSON.stringify({ findings })}` })).rejects.toThrow(/section KEY FINDINGS/);
   });
 

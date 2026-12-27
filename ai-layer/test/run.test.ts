@@ -79,18 +79,21 @@ describe.skipIf(databaseProblem !== undefined)("createAsk (real database, fake m
 
   it("searches the files in CONTEXT_DIR, loaded once at start, and keeps them out of the prompt", async () => {
     const dir = mkdtempSync(join(tmpdir(), "context-"));
-    writeFileSync(join(dir, "a.md"), "title: Damp homes\nyear: 2021\n\nTLDR\nMould needs moisture.\n");
+    writeFileSync(join(dir, "a.md"), "title: Damp homes\nyear: 2021\n\nTLDR\nMould needs moisture. Dry a wet wall within two days of the leak.\n");
     vi.stubEnv("CONTEXT_DIR", dir);
-    const model = new MockLanguageModelV4({ doGenerate: [searchStep, answerStep("Keep it dry.")] });
+    const model = new MockLanguageModelV4({ doGenerate: [searchStep, answerStep("Dry a wet wall within two days of the leak.")] });
     const ask = createAsk({ pool, model, writeLog: () => "in-memory" });
     rmSync(dir, { recursive: true }); // gone before the question: they are already loaded
 
-    await ask("Hvad skal jeg gøre?", { customerId: 2 });
+    const { answer, log } = await ask("Hvad skal jeg gøre?", { customerId: 2 });
 
     const [first, second] = model.doGenerateCalls.map((call) => JSON.stringify(call.prompt));
     expect(first).toContain("--- domain-notes.md ---"); // the data description is always there
     expect(first).not.toContain("Mould needs moisture.");
     expect(second).toContain("Mould needs moisture.");
+    // The person asking gets the answer as it is; only the log has the quote replaced.
+    expect(answer).toBe("Dry a wet wall within two days of the leak.");
+    expect(log.answer).toBe("<quote a.md TLDR>.");
   });
 
   it("stops an unknown customer before the model is called, and writes no log", async () => {

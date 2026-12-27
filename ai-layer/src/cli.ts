@@ -28,9 +28,9 @@ if (!question || !Number.isSafeInteger(customerId) || customerId < 1 || (access 
 const pool = createPool();
 try {
   const ask = createAsk({ pool, model: createModel() });
-  const { log, file } = await ask(question, { customerId, questionId: values.id, questionSetId: values.set, access });
+  const { answer, log, file } = await ask(question, { customerId, questionId: values.id, questionSetId: values.set, access });
 
-  console.log(`\n${log.modelError ? `${NO_ANSWER}\n  ${log.modelError.message}` : log.answer}\n`);
+  console.log(`\n${log.modelError ? `${NO_ANSWER}\n  ${log.modelError.message}` : answer}\n`);
   for (const attempt of log.attempts) {
     console.log(`  attempt ${attempt.attempt ?? "-"}: ${attempt.outcome}${attempt.warnings.length ? ` (${attempt.warnings.join(", ")})` : ""}`);
   }
