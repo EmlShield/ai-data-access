@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:db": "vitest run test/db.test.ts test/schema.test.ts",
+    "test:db": "vitest run test/db.test.ts test/schema.test.ts test/prompt-lock.test.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "preask": "npm run build",

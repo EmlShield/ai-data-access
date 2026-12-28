@@ -35,6 +35,11 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toMatch(/Never use NOW\(\), CURRENT_DATE/);
   });
 
+  it("sends the model to the context files for what longer periods mean (ADR-010 Amendment 3)", () => {
+    expect(prompt).toMatch(/What longer periods mean .* is defined in the context files below/);
+    expect(prompt).not.toContain("and so on");
+  });
+
   it("names the customer asking, the filter and the comparison exception (ADR-009)", () => {
     expect(prompt).toContain("You answer for customer 15 (customer.customer_id = 15)");
     expect(prompt).toContain("every query must be limited to customer_id = 15");
@@ -50,6 +55,13 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("at most 3 attempts");
     expect(prompt).toContain("at most 50 rows");
     expect(prompt).toContain("at most 2 searches");
+  });
+
+  it("says what a query must fetch (MAS-42)", () => {
+    expect(prompt).toContain("fetch the rows themselves with their IDs, not only a count");
+    expect(prompt).toContain("fetch every step in the period, not only the first and the last");
+    expect(prompt).toContain("Give shares in percent, from 0 to 100");
+    expect(prompt).toContain("This applies to every part of a query, also subqueries and WITH.");
   });
 
   it("asks for the answer in the question's language (ADR-008 Amendment 1)", () => {
