@@ -2,9 +2,11 @@
 // (skipped without it, required in CI: see needs-database.ts).
 
 import type { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { FETCH_CAP, connectionSettings, createPool, customerExists, runQuery } from "../src/db.js";
 import { databaseProblem } from "./needs-database.js";
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("connectionSettings", () => {
   const noFile = "this-file-does-not-exist.env";
@@ -33,6 +35,26 @@ describe.skipIf(databaseProblem !== undefined)("runQuery (real database)", () =>
     expect(result).toMatchObject({ ok: true, columns: ["buildings"], cutOff: false });
     // pg returns bigint (count) as text; the evaluation must allow for that.
     expect(result.ok && result.rows).toEqual([{ buildings: "47" }]);
+  });
+
+  it("gives dates as PostgreSQL wrote them, whatever the computer's time zone (MAS-42)", async () => {
+    vi.stubEnv("TZ", "Europe/Copenhagen"); // In UTC, as in CI, a shifted date would look right.
+    expect(new Date(2026, 6, 1).getTimezoneOffset()).toBe(-120);
+    const result = await runQuery(
+      pool,
+      `SELECT DATE '2026-07-01' AS day, TIMESTAMP '2026-07-01 00:00:00' AS no_zone,
+              TIMESTAMPTZ '2026-07-01 00:00:00+00' AS with_zone,
+              ARRAY[DATE '2026-07-01'] AS days, ARRAY[TIMESTAMP '2026-07-01 00:00:00'] AS no_zones`,
+    );
+    expect(result).toMatchObject({
+      rows: [{
+        day: "2026-07-01",
+        no_zone: "2026-07-01 00:00:00",
+        with_zone: new Date("2026-07-01T00:00:00Z"),
+        days: ["2026-07-01"],
+        no_zones: ["2026-07-01 00:00:00"],
+      }],
+    });
   });
 
   it(`reads at most ${FETCH_CAP} rows and says when the result was cut off`, async () => {

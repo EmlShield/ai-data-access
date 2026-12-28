@@ -21,6 +21,23 @@ export const FETCH_CAP = 1000;
 /** The time limit for one query, set again by this module before every query. */
 export const STATEMENT_TIMEOUT = "10s";
 
+/**
+ * How the values PostgreSQL sends as text are read. A date, or a time without a time zone, stays text: pg would make
+ * a JavaScript date of it in the computer's time zone, and in Denmark 1 July became 30 June 22:00 UTC (MAS-42).
+ * Everything else is read as pg does it. The numbers are PostgreSQL's type IDs.
+ */
+const { DATE, TIMESTAMP } = pg.types.builtins;
+const DATE_LIST = 1182;
+const TIMESTAMP_LIST = 1115;
+const TEXT_LIST: number = 1009;
+const valueReaders: pg.CustomTypesConfig = {
+  getTypeParser: ((type: number, format?: "text") => {
+    if (type === DATE || type === TIMESTAMP) return (value: string) => value;
+    if (type === DATE_LIST || type === TIMESTAMP_LIST) return pg.types.getTypeParser(TEXT_LIST, format);
+    return pg.types.getTypeParser(type, format);
+  }) as pg.CustomTypesConfig["getTypeParser"],
+};
+
 export type QueryResult =
   | {
       ok: true;
@@ -119,7 +136,7 @@ function readRows(
   sql: string,
   maxRows: number,
 ): Promise<{ rows: Record<string, unknown>[]; columns: string[] }> {
-  const cursor = client.query(new Cursor(sql));
+  const cursor = client.query(new Cursor(sql, [], { types: valueReaders }));
   return new Promise((resolve, reject) => {
     cursor.read(maxRows, (error, rows, result) => {
       if (error) {
