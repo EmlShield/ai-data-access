@@ -232,6 +232,10 @@ npm run build
 The AI layer's tests use a fake model, so they spend no tokens. The tests that need the database
 (`npm run test:db`) are skipped without it; `REQUIRE_DB=1` makes them fail instead (CI does this).
 
+**The prompt is locked** (lock v1, prompt version 12) until the evaluation is done, so all results belong to the same version.
+`test/prompt-lock.test.ts` fails if anything the model is sent changes: the prompt, `context-sample/domain-notes.md`, the tool
+descriptions, the limits or the model parameters. The model itself isn't locked.
+
 ## Development questions and reference SQL
 
 `eval/dev_set/questions.toml` holds 17 test questions (in Danish, like the real users') for tuning

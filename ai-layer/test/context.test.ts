@@ -34,6 +34,18 @@ describe("loadContextFiles (the data description)", () => {
     expect(loadContextFiles().map((file) => file.name)).toContain("domain-notes.md");
   });
 
+  it.each([
+    '"online"', '"virker ikke"', '"skimmelrisiko"', '"samme type og alder"', '"slags bygninger"', '"mangler data"',
+    '"dårligste indeklima"', '"hvordan har indeklimaet været"', '"seneste døgn"', '"seneste måned"',
+    '"sidste tre måneder"', '"generelt"',
+  ])("says what %s means (ADR-010 Amendment 3)", (word) => {
+    expect(loadContextFiles().map((file) => file.text).join()).toContain(`(${word}):**`);
+  });
+
+  it("leaves out what to prioritise: that would point to an answer (ADR-010 Amendment 3)", () => {
+    expect(loadContextFiles().map((file) => file.text).join()).not.toMatch(/priorit/i);
+  });
+
   it("reads only .md and .txt files, sorted by name", () => {
     const dir = newFolder();
     writeFileSync(join(dir, "b.md"), "B");
