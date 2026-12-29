@@ -2,7 +2,7 @@
 
 Run with: python -m evaluation.reference [question file]
 Without a file it runs the dev set. The results are saved next to the question file, as
-reference_results.json, so the unseen set's results stay outside the repo with its questions.
+reference_results.json.
 
 Connects as ai_reader, the AI layer's read-only user, so every reference query is shown to work with
 the same rights and the same 10-second limit as the model's own queries.

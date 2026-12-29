@@ -244,8 +244,15 @@ reference queries; their results define the correct answer. Its `[[question.acce
 which reference results count as the answer when the fetched data is scored: the query, the answer
 columns, and the answer rows (all, the first N, or the rows that match a condition). One question
 asks for data the database doesn't have (`expected = "cannot_answer"`): it has no reference
-queries, and the correct answer says the data doesn't exist. The rules for what counts as a correct
-answer, and for scoring the fetched data, are at the top of the file.
+queries, and the correct answer says the data doesn't exist. Where the answer has a row per month,
+week or day, the block also names that column (`period`), so the right numbers on the wrong month
+don't count. The rules for what counts as a correct answer, and for scoring the fetched data, are at
+the top of the file.
+
+`eval/unseen_set/questions.toml` holds the 20 questions the system is evaluated on, as question set
+`unseen`, in the same format. They were written by someone else and opened only after the prompt was
+locked, so nothing is tuned on them. The reference SQL was written before the model was asked any of
+them. 16 are scored on the fetched data; 4 can't be answered (`cannot_answer`) and are checked by hand.
 
 Run all reference queries (from `eval/` with the venv active and the database loaded):
 
@@ -254,9 +261,9 @@ python -m evaluation.reference
 ```
 
 It connects as `ai_reader`, so every reference query works with the same rights and time limit as
-the model's, and saves the results to `eval/dev_set/reference_results.json`. Another question set in
-the same format can be given as a path (`python -m evaluation.reference <question file>`); its results
-are saved next to that file.
+the model's, and saves the results to `eval/dev_set/reference_results.json`. Another question set can
+be given as a path (`python -m evaluation.reference unseen_set/questions.toml`); its results are saved
+next to that file.
 
 ## Run the evaluation
 
@@ -275,7 +282,7 @@ python -m evaluation.runner --rounds 1 --out ../results/dev-1
 Each round asks every question once, through `POST /ask`. The results folder (`--out`, any path)
 gets `runs.csv` (one line per run) and a copy of each run log in `logs/`. Started again with the same
 folder, it skips the runs that went well and retries the failed ones, so a round that has started can
-always be finished. Options: `--questions <question file>` (default: the dev set), `--pause <seconds>`
+always be finished. Options: `--questions <question file>` (default: the dev set; `unseen_set/questions.toml` is the other), `--pause <seconds>`
 between runs, `--url` if the AI layer isn't on `http://localhost:3000`, and `--access b` to ask through
 the MCP server (default: `a`). To compare the two, run it once for each with the same `--out`. A run
 whose log shows another access method than the one asked for counts as failed.
@@ -289,8 +296,9 @@ python -m evaluation.scoring --results ../results/dev-1
 It writes `scores.csv`: one verdict per run, from the data the run's SQL fetched (not the text of
 the answer). `correct`: a successful query matches an accepted reference; `wrong`: none does, or the model wrote a
 call that can't be read, so there is no answer;
-`hand_check`: the script can't decide (more than one way to read the columns fits, or the answer is
-only found spread over several queries); `left_out`: the database can't answer the question. For a
+`hand_check`: the script can't decide (more than one way to read the columns fits, the answer is only
+found spread over several queries, the month, week or day can't be read, or the right answer is "none"
+and the result is empty); `left_out`: the database can't answer the question. For a
 hand check, write `correct` or `wrong` in its `hand_verdict` column; scoring again keeps it.
 
 **4. Check the numbers in the answers:**

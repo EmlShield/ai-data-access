@@ -6,7 +6,13 @@ import json
 import pytest
 
 from evaluation.dev_set import Accept, Question
-from evaluation.scoring import matching_mappings, score_results, score_run, values_match
+from evaluation.scoring import (
+    matching_mappings,
+    read_period,
+    score_results,
+    score_run,
+    values_match,
+)
 
 # 1. One value
 
@@ -230,3 +236,107 @@ columns = ["sensors_total", "sensors_online"]
         writer.writeheader()
         writer.writerows(saved)
     assert score_results(results, questions)[0]["hand_verdict"] == "wrong"
+
+
+# The month, week or day must fit too (ADR-010 Amendment 4)
+
+
+@pytest.mark.parametrize(("value", "kind", "column", "expected"), [
+    ("2026-09-01T00:00:00.000Z", "month", "x", (2026, 9)),
+    ("2026-09-01 00:00:00", "month", "x", (2026, 9)),
+    ("2026-09", "month", "x", (2026, 9)),
+    ("September", "month", "x", (None, 9)),
+    ("sep", "month", "x", (None, 9)),
+    ("oktober 2026", "month", "x", (2026, 10)),
+    ("October", "month", "x", (None, 10)),
+    (9, "month", "month", (None, 9)),
+    ("9", "month", "måned", (None, 9)),
+    (9, "month", "buildings", None),  # a bare number only counts in a column named as the period
+    (13, "month", "month", None),
+    ("bathroom", "month", "month", None),
+    (None, "month", "month", None),
+    ("2026-13-01", "month", "month", None),
+    # weeks are ISO weeks: any day in the week will do
+    ("2026-08-31T00:00:00", "week", "x", (2026, 36)),
+    ("2026-09-06", "week", "x", (2026, 36)),
+    ("2026-W36", "week", "x", (2026, 36)),
+    ("uge 36", "week", "week", (None, 36)),
+    (36, "week", "ugenummer", (None, 36)),
+    (36, "week", "sensors", None),
+    # a day needs its month
+    ("2026-11-02", "day", "x", (2026, 306)),
+    (2, "day", "day", None),
+])
+def test_read_period(value, kind, column, expected):
+    assert read_period(value, kind, column) == expected
+
+
+MONTHLY = (["month", "avg"], [["2026-09-01T00:00:00", "1.2345"], ["2026-10-01T00:00:00", "1.5"],
+                              ["2026-11-01T00:00:00", "1.9"]])
+TREND = Question(id="t", customer=1, question="?", tests="?", reference={"main": "SELECT 1"},
+                 accept=(Accept(query="main", columns=("avg",), period="month"),))
+
+
+def verdict(question, reference, columns, *rows):
+    result = {"ok": True, "columns": columns,
+              "rows": [dict(zip(columns, row, strict=True)) for row in rows]}
+    log = {"attempts": [{"attempt": 1, "result": result}]}
+    return score_run(question, log, {"main": reference})
+
+
+@pytest.mark.parametrize("months", [
+    ("2026-09", "2026-10", "2026-11"), (9, 10, 11), ("September", "Oktober", "November"),
+])
+def test_right_numbers_on_the_right_months(months):
+    rows = zip(months, ("1.23", "1.5", "1.9"), strict=True)
+    assert verdict(TREND, MONTHLY, ["month", "avg"], *rows).verdict == "correct"
+
+
+@pytest.mark.parametrize("months", [
+    ("2026-08", "2026-09", "2026-10"),  # all shifted
+    ("2026-10", "2026-09", "2026-11"),  # two swapped
+    ("2025-09", "2025-10", "2025-11"),  # another year
+])
+def test_right_numbers_on_the_wrong_month_are_wrong(months):
+    score = verdict(TREND, MONTHLY, ["month", "avg"], *zip(months, ("1.23", "1.5", "1.9"),
+                                                           strict=True))
+    assert score.verdict == "wrong"
+    assert "wrong month" in score.reason
+
+
+def test_a_missing_or_unreadable_month_goes_to_hand_check():
+    assert verdict(TREND, MONTHLY, ["avg"], ["1.23"], ["1.5"], ["1.9"]).verdict == "hand_check"
+    rows = [["første", "1.23"], ["anden", "1.5"], ["tredje", "1.9"]]
+    assert verdict(TREND, MONTHLY, ["month", "avg"], *rows).verdict == "hand_check"
+
+
+def test_another_date_column_is_not_a_wrong_month():
+    rows = [["2026-01-01", "1.23"], ["2026-01-01", "1.5"], ["2026-01-01", "1.9"]]
+    assert verdict(TREND, MONTHLY, ["installed", "avg"], *rows).verdict == "hand_check"
+
+
+def test_wrong_numbers_on_the_right_months_stay_wrong():
+    rows = [["2026-09", "7.1"], ["2026-10", "1.5"], ["2026-11", "1.9"]]
+    assert verdict(TREND, MONTHLY, ["month", "avg"], *rows).verdict == "wrong"
+
+
+# The right answer is "none" (ADR-010 Amendment 5)
+
+SHARES = (["building_id", "pct"], [[11, "3.1462"], [9, "1.9281"]])
+NONE = Question(id="n", customer=1, question="?", tests="?", reference={"main": "SELECT 1"},
+                accept=(Accept(query="main", columns=("pct",), answer_is_none=True),))
+
+
+@pytest.mark.parametrize(("columns", "rows", "expected"), [
+    (["id", "pct"], [[11, "3.15"], [9, "1.93"]], "correct"),  # every building with its share
+    (["id"], [], "hand_check"),  # an empty result: right, or a query that finds nothing
+    (["n"], [["0"]], "hand_check"),  # a count of 0
+    (["id", "pct"], [[11, "3.15"]], "hand_check"),  # only some of the rows
+    (["id", "pct"], [[11, "31.5"], [9, "19.3"]], "wrong"),
+])
+def test_when_the_right_answer_is_none(columns, rows, expected):
+    assert verdict(NONE, SHARES, columns, *rows).verdict == expected
+
+
+def test_an_empty_result_is_still_wrong_when_there_is_an_answer():
+    assert verdict(TREND, MONTHLY, ["month", "avg"]).verdict == "wrong"
