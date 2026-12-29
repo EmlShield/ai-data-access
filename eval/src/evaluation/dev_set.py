@@ -1,7 +1,7 @@
-"""Question sets: the questions and their reference SQL (the dev set is dev_set/questions.toml).
+"""Question sets: the questions and their reference SQL (dev_set/ and unseen_set/, questions.toml).
 
 Question files are read only here, so the reference script, the runner, the scoring and the tests
-read them the same way. The unseen set uses the same format but is kept outside the public repo.
+read them the same way. Both sets use the same format.
 """
 
 import tomllib
@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 DEV_SET_FILE = Path(__file__).resolve().parents[2] / "dev_set" / "questions.toml"
+UNSEEN_SET_FILE = Path(__file__).resolve().parents[2] / "unseen_set" / "questions.toml"
 
 # The database doesn't have the data the question asks for; the correct answer says so.
 CANNOT_ANSWER = "cannot_answer"
@@ -27,6 +28,11 @@ class Accept:
     # where: the rows where every column named has the value given (e.g. cannot_trust = true).
     first: int | None = None
     where: dict[str, Any] | None = None
+    # "month", "week" or "day": the reference column that says which period a row belongs to. It
+    # must match together with the answer columns (ADR-010 Amendment 4).
+    period: str | None = None
+    # No row fits the question, so the right answer is "none" (ADR-010 Amendment 5).
+    answer_is_none: bool = False
 
 
 @dataclass(frozen=True)
@@ -51,7 +57,7 @@ class QuestionSet:
 
 
 def load_question_set(path: Path = DEV_SET_FILE) -> QuestionSet:
-    """Any question file in this format: the dev set, or the unseen set kept outside the repo."""
+    """Any question file in this format: the dev set, the unseen set or another one."""
     with path.open("rb") as file:
         data = tomllib.load(file)
     return QuestionSet(id=data["question_set"], questions=_questions(data))
@@ -76,6 +82,8 @@ def _questions(data: dict[str, Any]) -> list[Question]:
                     columns=tuple(a["columns"]),
                     first=a.get("first"),
                     where=a.get("where"),
+                    period=a.get("period"),
+                    answer_is_none=a.get("answer_is_none", False),
                 )
                 for a in q.get("accept", [])
             ),

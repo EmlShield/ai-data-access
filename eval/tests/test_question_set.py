@@ -1,9 +1,9 @@
-"""Loading any question file (the unseen set lives outside the repo, in the same format)."""
+"""Loading any question file: the dev set, the unseen set or another one in the same format."""
 
-from evaluation.dev_set import DEV_SET_FILE, load_question_set
+from evaluation.dev_set import DEV_SET_FILE, UNSEEN_SET_FILE, load_question_set
 from evaluation.reference import RESULTS_FILE, results_file
 
-# A made-up question file in the dev set's format, standing in for the unseen set.
+# A made-up question file in the same format.
 OTHER_SET = '''
 question_set = "other"
 
@@ -31,6 +31,10 @@ expected = "cannot_answer"
 
 def test_the_dev_set_has_its_own_id():
     assert load_question_set().id == "dev"
+
+
+def test_the_unseen_set_has_its_own_id():
+    assert load_question_set(UNSEEN_SET_FILE).id == "unseen"
 
 
 def test_another_question_file_loads_with_its_own_id(tmp_path):

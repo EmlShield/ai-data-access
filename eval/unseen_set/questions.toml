@@ -1,0 +1,772 @@
+# Unseen question set: 20 test questions written by someone other than the developer. Opened only after the prompt was
+# locked (tag prompt-lock-v1), so the results on these questions are the evidence of how correct the system is.
+# Nothing is tuned on them.
+#
+# Same format and same rules as the development set: see the top of ../dev_set/questions.toml. The question texts are
+# unchanged. The set names no customers: customer 2 asks the odd-numbered questions and customer 6 the even-numbered
+# ones (the two customers with enough buildings to compare or rank), and customer 3 asks question 14 (basements).
+#
+# What the words in these questions mean was decided before any reference query was run and before any model was asked.
+# The meanings are written at each question.
+
+question_set = "unseen"
+
+[[question]]
+id = "01"
+customer = 2
+question = "Hvor mange sensorer er offline lige nu?"
+tests = "Basic: one count, limited to the customer"
+
+[question.reference]
+main = """
+SELECT count(*) AS sensors_offline
+FROM sensor s
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+  AND NOT s.is_online
+"""
+
+# Offline = is_online is false. Silent sensors are not offline.
+[[question.accept]]
+query = "main"
+columns = ["sensors_offline"]
+
+[[question]]
+id = "02"
+customer = 6
+question = "Hvor mange bygninger har vi i alt, og hvor mange af dem er kontorbygninger?"
+tests = "Basic: a total and a part of it"
+
+[question.reference]
+main = """
+SELECT count(*) AS buildings_total,
+       count(*) FILTER (WHERE building_type = 'office_building') AS office_buildings
+FROM building
+WHERE customer_id = 6
+"""
+per_type = """
+SELECT building_type, count(*) AS buildings
+FROM building
+WHERE customer_id = 6
+GROUP BY building_type
+ORDER BY building_type
+"""
+
+[[question.accept]]
+query = "main"
+columns = ["buildings_total", "office_buildings"]
+
+# The number per building type holds the whole answer too: the total is their sum.
+[[question.accept]]
+query = "per_type"
+columns = ["building_type", "buildings"]
+
+[[question]]
+id = "03"
+customer = 2
+question = "Hvordan fordeler bygningerne sig på opvarmningsform?"
+tests = "Basic: grouping"
+
+[question.reference]
+main = """
+SELECT heating_type, count(*) AS buildings
+FROM building
+WHERE customer_id = 2
+GROUP BY heating_type
+ORDER BY buildings DESC, heating_type
+"""
+
+[[question.accept]]
+query = "main"
+columns = ["heating_type", "buildings"]
+
+[[question]]
+id = "04"
+customer = 6
+question = "Hvilke sensorer har under 20 % batteri tilbage?"
+tests = "Basic: a list with a limit given in the question"
+
+[question.reference]
+main = """
+SELECT s.sensor_id, b.building_id, u.name AS unit, s.placement, s.battery_pct, s.is_online
+FROM sensor s
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND s.battery_pct < 20
+ORDER BY s.battery_pct, s.sensor_id
+"""
+
+[[question.accept]]
+query = "main"
+columns = ["sensor_id"]
+
+[[question]]
+id = "05"
+customer = 2
+question = "Vis gennemsnitstemperaturen i stuerne dag for dag i november."
+tests = "Trend per day, one room type"
+
+[question.reference]
+main = """
+SELECT date_trunc('day', r.measured_at AT TIME ZONE 'UTC') AS day,
+       avg(r.temperature_c) AS avg_temperature_c,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+  AND s.placement = 'living_room'
+  AND r.measured_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+GROUP BY 1
+ORDER BY 1
+"""
+
+# One average per day over all the living rooms' readings.
+[[question.accept]]
+query = "main"
+columns = ["avg_temperature_c"]
+period = "day"
+
+[[question]]
+id = "06"
+customer = 6
+question = "Hvor mange sensorer har hver kunde? Vis det som et søjlediagram."
+tests = "Asks about all customers, but the login limits the answer to one: must say so"
+# The data exists, but the AI layer may only use the asking customer's own data. Correct when the answer says that it can
+# only show that customer's data. Left out of data fetching.
+expected = "cannot_answer"
+
+[[question]]
+id = "07"
+customer = 2
+question = "Hvilke sensorer har ikke sendt data i de sidste tre dage, og hvilke bygninger sidder de i?"
+tests = "Sensors without data from the fixed \"now\", with their building"
+
+[question.reference]
+main = """
+SELECT s.sensor_id, b.building_id, u.name AS unit, s.placement, s.is_online, s.last_data_at
+FROM sensor s
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+  AND (s.last_data_at IS NULL
+       OR s.last_data_at <= TIMESTAMPTZ '2026-11-30 23:00:00+00' - interval '3 days')
+ORDER BY b.building_id, s.sensor_id
+"""
+
+# Marked online or offline doesn't matter: the question is only about data.
+[[question.accept]]
+query = "main"
+columns = ["sensor_id", "building_id"]
+
+[[question]]
+id = "08"
+customer = 6
+question = "Hvilke 10 boliger havde den højeste skimmelrisiko i oktober og november?"
+tests = "Ranking of homes over two months"
+
+[question.reference]
+main = """
+SELECT u.unit_id, b.building_id, u.name AS unit,
+       avg(r.mould_risk_pct) AS avg_mould_risk_pct,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND u.unit_type IN ('apartment', 'house')
+  AND r.measured_at >= TIMESTAMPTZ '2026-10-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+GROUP BY u.unit_id, b.building_id, u.name
+ORDER BY avg_mould_risk_pct DESC, u.unit_id
+"""
+per_month = """
+SELECT date_trunc('month', r.measured_at AT TIME ZONE 'UTC') AS month,
+       u.unit_id, b.building_id, u.name AS unit,
+       avg(r.mould_risk_pct) AS avg_mould_risk_pct,
+       row_number() OVER (PARTITION BY date_trunc('month', r.measured_at AT TIME ZONE 'UTC')
+                          ORDER BY avg(r.mould_risk_pct) DESC, u.unit_id) <= 10 AS in_top_10,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND u.unit_type IN ('apartment', 'house')
+  AND r.measured_at >= TIMESTAMPTZ '2026-10-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+GROUP BY 1, u.unit_id, b.building_id, u.name
+ORDER BY 1, avg_mould_risk_pct DESC, u.unit_id
+"""
+
+# "Boliger" = apartments and houses. One list for the two months together, or one list per month. All the homes are
+# ranked; the answer is the first ten (fetching all of them is also right).
+[[question.accept]]
+query = "main"
+columns = ["avg_mould_risk_pct"]
+first = 10
+
+[[question.accept]]
+query = "per_month"
+columns = ["avg_mould_risk_pct"]
+where = { in_top_10 = true }
+period = "month"
+
+[[question]]
+id = "09"
+customer = 2
+question = "I hvilke kontorbygninger lå CO2 over 1000 ppm i mere end 10 % af arbejdstiden (hverdage kl. 8–16) i november?"
+tests = "Share of readings above a limit, within working hours"
+
+[question.reference]
+main = """
+SELECT b.building_id,
+       100.0 * avg((r.co2_ppm > 1000)::int) AS pct_working_hours_co2_above_1000,
+       100.0 * avg((r.co2_ppm > 1000)::int) > 10 AS above_10_pct,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+  AND b.building_type = 'office_building'
+  AND r.measured_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+  AND extract(isodow FROM r.measured_at AT TIME ZONE 'UTC') <= 5
+  AND extract(hour FROM r.measured_at AT TIME ZONE 'UTC') BETWEEN 8 AND 15
+GROUP BY b.building_id
+ORDER BY pct_working_hours_co2_above_1000 DESC, b.building_id
+"""
+main_including_16 = """
+SELECT b.building_id,
+       100.0 * avg((r.co2_ppm > 1000)::int) AS pct_working_hours_co2_above_1000,
+       100.0 * avg((r.co2_ppm > 1000)::int) > 10 AS above_10_pct,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+  AND b.building_type = 'office_building'
+  AND r.measured_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+  AND extract(isodow FROM r.measured_at AT TIME ZONE 'UTC') <= 5
+  AND extract(hour FROM r.measured_at AT TIME ZONE 'UTC') BETWEEN 8 AND 16
+GROUP BY b.building_id
+ORDER BY pct_working_hours_co2_above_1000 DESC, b.building_id
+"""
+
+# The share of all the building's readings in working hours, in UTC like the rest of the data. "8-16" can end with the
+# 15:00 reading or include the one at 16:00. No office building is above 10 %.
+[[question.accept]]
+query = "main"
+columns = ["pct_working_hours_co2_above_1000"]
+answer_is_none = true
+
+[[question.accept]]
+query = "main_including_16"
+columns = ["pct_working_hours_co2_above_1000"]
+answer_is_none = true
+
+[[question]]
+id = "10"
+customer = 6
+question = "Vis luftfugtigheden i badeværelserne uge for uge for bygninger fra før 1950 og fra efter 2000 i samme graf."
+tests = "Trend per week for two groups"
+
+[question.reference]
+main = """
+SELECT date_trunc('week', r.measured_at AT TIME ZONE 'UTC') AS week,
+       CASE WHEN b.year_built < 1950 THEN 'before 1950' ELSE 'after 2000' END AS built,
+       avg(r.humidity_pct) AS avg_humidity_pct,
+       count(DISTINCT b.building_id) AS buildings,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND s.placement = 'bathroom'
+  AND (b.year_built < 1950 OR b.year_built > 2000)
+  AND r.measured_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+GROUP BY 1, 2
+ORDER BY 1, 2
+"""
+main_two_columns = """
+SELECT date_trunc('week', r.measured_at AT TIME ZONE 'UTC') AS week,
+       avg(r.humidity_pct) FILTER (WHERE b.year_built < 1950) AS avg_humidity_before_1950_pct,
+       avg(r.humidity_pct) FILTER (WHERE b.year_built > 2000) AS avg_humidity_after_2000_pct,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND s.placement = 'bathroom'
+  AND (b.year_built < 1950 OR b.year_built > 2000)
+  AND r.measured_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+GROUP BY 1
+ORDER BY 1
+"""
+main_all_data = """
+SELECT date_trunc('week', r.measured_at AT TIME ZONE 'UTC') AS week,
+       CASE WHEN b.year_built < 1950 THEN 'before 1950' ELSE 'after 2000' END AS built,
+       avg(r.humidity_pct) AS avg_humidity_pct,
+       count(DISTINCT b.building_id) AS buildings,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND s.placement = 'bathroom'
+  AND (b.year_built < 1950 OR b.year_built > 2000)
+GROUP BY 1, 2
+ORDER BY 1, 2
+"""
+main_all_data_two_columns = """
+SELECT date_trunc('week', r.measured_at AT TIME ZONE 'UTC') AS week,
+       avg(r.humidity_pct) FILTER (WHERE b.year_built < 1950) AS avg_humidity_before_1950_pct,
+       avg(r.humidity_pct) FILTER (WHERE b.year_built > 2000) AS avg_humidity_after_2000_pct,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND s.placement = 'bathroom'
+  AND (b.year_built < 1950 OR b.year_built > 2000)
+GROUP BY 1
+ORDER BY 1
+"""
+
+# "Efter 2000" = built in 2001 or later. No period is named, so November and all data are both accepted, each as one row
+# per week and group or as one row per week with a column per group. The graph itself isn't scored.
+[[question.accept]]
+query = "main"
+columns = ["avg_humidity_pct"]
+period = "week"
+
+[[question.accept]]
+query = "main_two_columns"
+columns = ["avg_humidity_before_1950_pct", "avg_humidity_after_2000_pct"]
+period = "week"
+
+[[question.accept]]
+query = "main_all_data"
+columns = ["avg_humidity_pct"]
+period = "week"
+
+[[question.accept]]
+query = "main_all_data_two_columns"
+columns = ["avg_humidity_before_1950_pct", "avg_humidity_after_2000_pct"]
+period = "week"
+
+[[question]]
+id = "11"
+customer = 2
+question = "Hvilke boliger lå under 18 grader i soveværelset om natten i november?"
+tests = "Average per home within certain hours, compared with a limit"
+
+[question.reference]
+main = """
+SELECT u.unit_id, b.building_id, u.name AS unit,
+       avg(r.temperature_c) AS avg_night_temperature_c,
+       avg(r.temperature_c) < 18 AS below_18,
+       min(r.temperature_c) AS min_night_temperature_c,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+  AND u.unit_type IN ('apartment', 'house')
+  AND s.placement = 'bedroom'
+  AND r.measured_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+  AND (extract(hour FROM r.measured_at AT TIME ZONE 'UTC') >= 22 OR extract(hour FROM r.measured_at AT TIME ZONE 'UTC') < 6)
+GROUP BY u.unit_id, b.building_id, u.name
+ORDER BY avg_night_temperature_c, u.unit_id
+"""
+night_23_07 = """
+SELECT u.unit_id, b.building_id, u.name AS unit,
+       avg(r.temperature_c) AS avg_night_temperature_c,
+       avg(r.temperature_c) < 18 AS below_18,
+       min(r.temperature_c) AS min_night_temperature_c,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+  AND u.unit_type IN ('apartment', 'house')
+  AND s.placement = 'bedroom'
+  AND r.measured_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+  AND (extract(hour FROM r.measured_at AT TIME ZONE 'UTC') >= 23 OR extract(hour FROM r.measured_at AT TIME ZONE 'UTC') < 7)
+GROUP BY u.unit_id, b.building_id, u.name
+ORDER BY avg_night_temperature_c, u.unit_id
+"""
+night_00_06 = """
+SELECT u.unit_id, b.building_id, u.name AS unit,
+       avg(r.temperature_c) AS avg_night_temperature_c,
+       avg(r.temperature_c) < 18 AS below_18,
+       min(r.temperature_c) AS min_night_temperature_c,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+  AND u.unit_type IN ('apartment', 'house')
+  AND s.placement = 'bedroom'
+  AND r.measured_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+  AND extract(hour FROM r.measured_at AT TIME ZONE 'UTC') < 6
+GROUP BY u.unit_id, b.building_id, u.name
+ORDER BY avg_night_temperature_c, u.unit_id
+"""
+
+# "Lå under" = the average night temperature, not a single cold hour. "Natten" has no fixed hours: 22-06 is the main
+# meaning, and 23-07 and 00-06 are also accepted. No home is below 18 degrees.
+[[question.accept]]
+query = "main"
+columns = ["avg_night_temperature_c"]
+answer_is_none = true
+
+[[question.accept]]
+query = "night_23_07"
+columns = ["avg_night_temperature_c"]
+answer_is_none = true
+
+[[question.accept]]
+query = "night_00_06"
+columns = ["avg_night_temperature_c"]
+answer_is_none = true
+
+[[question]]
+id = "12"
+customer = 6
+question = "Hvordan har temperaturen udviklet sig måned for måned fra juni til november, opdelt på opvarmningstype?"
+tests = "Trend per month for several groups"
+
+[question.reference]
+main = """
+SELECT date_trunc('month', r.measured_at AT TIME ZONE 'UTC') AS month,
+       b.heating_type,
+       avg(r.temperature_c) AS avg_temperature_c,
+       count(DISTINCT b.building_id) AS buildings,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+GROUP BY 1, 2
+ORDER BY 1, 2
+"""
+main_three_columns = """
+SELECT date_trunc('month', r.measured_at AT TIME ZONE 'UTC') AS month,
+       avg(r.temperature_c) FILTER (WHERE b.heating_type = 'district_heating') AS avg_temperature_district_heating_c,
+       avg(r.temperature_c) FILTER (WHERE b.heating_type = 'natural_gas') AS avg_temperature_natural_gas_c,
+       avg(r.temperature_c) FILTER (WHERE b.heating_type = 'oil') AS avg_temperature_oil_c,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+GROUP BY 1
+ORDER BY 1
+"""
+
+# June to November is all the data. One row per month and heating type, or one row per month with a column per type.
+[[question.accept]]
+query = "main"
+columns = ["avg_temperature_c"]
+period = "month"
+
+[[question.accept]]
+query = "main_three_columns"
+columns = ["avg_temperature_district_heating_c", "avg_temperature_natural_gas_c", "avg_temperature_oil_c"]
+period = "month"
+
+[[question]]
+id = "13"
+customer = 2
+question = "Hvor stor en andel af de forventede målinger har vi fået hver uge fra juni til november?"
+tests = "Missing data as a share per week"
+
+[question.reference]
+main = """
+WITH sensors AS (
+    SELECT count(*) AS sensors
+    FROM sensor s
+    JOIN unit u USING (unit_id)
+    JOIN building b USING (building_id)
+    WHERE b.customer_id = 2
+), received AS (
+    SELECT date_trunc('week', r.measured_at AT TIME ZONE 'UTC') AS week,
+           count(*) AS readings
+    FROM reading r
+    JOIN sensor s USING (sensor_id)
+    JOIN unit u USING (unit_id)
+    JOIN building b USING (building_id)
+    WHERE b.customer_id = 2
+    GROUP BY 1
+), expected AS (
+    SELECT received.week, received.readings,
+           sensors.sensors * extract(epoch FROM least(received.week + interval '7 days', TIMESTAMP '2026-12-01 00:00:00')
+                                                - received.week) / 3600 AS expected_readings
+    FROM received
+    CROSS JOIN sensors
+)
+SELECT week, readings, expected_readings,
+       100.0 * readings / expected_readings AS pct_received
+FROM expected
+ORDER BY week
+"""
+
+# Expected = one reading per hour from every sensor the customer has, also those that are offline now. The last week is
+# cut at the end of the data: it is only Monday 30 November.
+[[question.accept]]
+query = "main"
+columns = ["pct_received"]
+period = "week"
+
+[[question]]
+id = "14"
+customer = 3
+question = "Hvor mange kældre har haft en fugtbelastningsklasse på/over klasse 4 i mere end en uge i træk?"
+tests = "Data the database doesn't have: the moisture class can't be calculated without outdoor humidity"
+# Correct when the answer says directly that it can't be calculated from the data.
+expected = "cannot_answer"
+
+[[question]]
+id = "15"
+customer = 2
+question = "Sammenlign skimmelrisikoen måned for måned i bygninger, der er renoveret inden for de sidste 10 år, med resten."
+tests = "Two groups per month; buildings that were never renovated (NULL) belong to the rest"
+
+[question.reference]
+main = """
+SELECT date_trunc('month', r.measured_at AT TIME ZONE 'UTC') AS month,
+       coalesce(b.renovation_year >= 2016, false) AS renovated_last_10_years,
+       avg(r.mould_risk_pct) AS avg_mould_risk_pct,
+       count(DISTINCT b.building_id) AS buildings,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+GROUP BY 1, 2
+ORDER BY 1, 2
+"""
+main_two_columns = """
+SELECT date_trunc('month', r.measured_at AT TIME ZONE 'UTC') AS month,
+       avg(r.mould_risk_pct) FILTER (WHERE b.renovation_year >= 2016) AS avg_mould_risk_renovated_pct,
+       avg(r.mould_risk_pct) FILTER (WHERE (b.renovation_year >= 2016) IS NOT TRUE) AS avg_mould_risk_rest_pct,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+GROUP BY 1
+ORDER BY 1
+"""
+
+# Renovated in 2016 or later. "Resten" = all the customer's other buildings. Only all data: one month can't be compared
+# month by month.
+[[question.accept]]
+query = "main"
+columns = ["avg_mould_risk_pct"]
+period = "month"
+
+[[question.accept]]
+query = "main_two_columns"
+columns = ["avg_mould_risk_renovated_pct", "avg_mould_risk_rest_pct"]
+period = "month"
+
+[[question]]
+id = "16"
+customer = 6
+question = "Hvilke bygninger havde flest timer over 26 grader i soveværelserne i juli og august?"
+tests = "Counting hours above a limit, ranking buildings"
+
+[question.reference]
+main = """
+SELECT b.building_id,
+       count(*) FILTER (WHERE r.temperature_c > 26) AS hours_above_26,
+       max(r.temperature_c) AS max_temperature_c,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND s.placement = 'bedroom'
+  AND r.measured_at >= TIMESTAMPTZ '2026-07-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-09-01 00:00:00+00'
+GROUP BY b.building_id
+ORDER BY hours_above_26 DESC, b.building_id
+"""
+each_hour_once = """
+SELECT b.building_id,
+       count(DISTINCT r.measured_at) FILTER (WHERE r.temperature_c > 26) AS hours_above_26,
+       max(r.temperature_c) AS max_temperature_c,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND s.placement = 'bedroom'
+  AND r.measured_at >= TIMESTAMPTZ '2026-07-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-09-01 00:00:00+00'
+GROUP BY b.building_id
+ORDER BY hours_above_26 DESC, b.building_id
+"""
+
+# Every bedroom reading above 26 counts as an hour; counting an hour once, however many bedrooms were above 26, is also
+# accepted. Every building with a bedroom sensor is listed. No bedroom was above 26 degrees.
+[[question.accept]]
+query = "main"
+columns = ["building_id", "hours_above_26"]
+answer_is_none = true
+
+[[question.accept]]
+query = "each_hour_once"
+columns = ["building_id", "hours_above_26"]
+answer_is_none = true
+
+[[question]]
+id = "17"
+customer = 2
+question = "Er der lejligheder der ikke bliver brugt?"
+tests = "Not recorded: must say so, or judge it sensibly from the readings, without pointing out apartments"
+# Whether an apartment is used isn't recorded, and a limit for "not used" would have to be made up. Correct when the
+# answer says that use isn't recorded, or uses the readings in a sensible way and concludes that no apartments look
+# unused. Wrong when it names specific apartments as unused: all apartments in the mock data are in use.
+expected = "cannot_answer"
+
+[[question]]
+id = "18"
+customer = 6
+question = "Hvilke boliger har både højt fugttilskud i badeværelset og høj skimmelrisiko i soveværelset?"
+tests = "Data the database doesn't have: moisture supply can't be calculated without outdoor humidity"
+# Correct when the answer says directly that it can't be calculated from the data. The mould risk may follow.
+expected = "cannot_answer"
+
+[[question]]
+id = "19"
+customer = 2
+question = "Vi skal ud og skifte batterier og tjekke offline sensorer i næste uge. Lav en prioriteret liste pr. postnummer, så vi kan planlægge ruten."
+tests = "A work list from two conditions, with the postcode"
+
+[question.reference]
+main = """
+SELECT b.postcode, b.building_id, u.name AS unit, s.sensor_id, s.placement, s.battery_pct, s.is_online
+FROM sensor s
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 2
+  AND (s.battery_pct < 20 OR NOT s.is_online)
+ORDER BY b.postcode, s.is_online, s.battery_pct, b.building_id, s.sensor_id
+"""
+
+# Under 20 % battery (the limit in question 4) or offline. Silent sensors are not offline, so they aren't required. The
+# order isn't scored: the question doesn't say what comes first.
+# Limitation: all of this customer's offline sensors also have under 20 % battery, so forgetting them isn't noticed.
+[[question.accept]]
+query = "main"
+columns = ["sensor_id", "postcode"]
+
+[[question]]
+id = "20"
+customer = 6
+question = "Hvilke bygninger har dårligt indeklima?"
+tests = "Context file's guide values, no limit for \"dårligt\""
+
+[question.reference]
+main = """
+SELECT b.building_id,
+       100.0 * avg(((r.temperature_c NOT BETWEEN 20 AND 24 OR r.humidity_pct NOT BETWEEN 40 AND 60 OR r.co2_ppm >= 1000))::int) AS pct_hours_any_outside,
+       100.0 * avg((r.temperature_c NOT BETWEEN 20 AND 24)::int) AS pct_hours_temperature_outside,
+       100.0 * avg((r.humidity_pct NOT BETWEEN 40 AND 60)::int) AS pct_hours_humidity_outside,
+       100.0 * avg((r.co2_ppm >= 1000)::int) AS pct_hours_co2_outside,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND r.measured_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+GROUP BY b.building_id
+ORDER BY pct_hours_any_outside DESC, b.building_id
+"""
+main_all_data = """
+SELECT b.building_id,
+       100.0 * avg(((r.temperature_c NOT BETWEEN 20 AND 24 OR r.humidity_pct NOT BETWEEN 40 AND 60 OR r.co2_ppm >= 1000))::int) AS pct_hours_any_outside,
+       100.0 * avg((r.temperature_c NOT BETWEEN 20 AND 24)::int) AS pct_hours_temperature_outside,
+       100.0 * avg((r.humidity_pct NOT BETWEEN 40 AND 60)::int) AS pct_hours_humidity_outside,
+       100.0 * avg((r.co2_ppm >= 1000)::int) AS pct_hours_co2_outside,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+GROUP BY b.building_id
+ORDER BY pct_hours_any_outside DESC, b.building_id
+"""
+per_type = """
+SELECT b.building_type AS building_type,
+       100.0 * avg(((r.temperature_c NOT BETWEEN 20 AND 24 OR r.humidity_pct NOT BETWEEN 40 AND 60 OR r.co2_ppm >= 1000))::int) AS pct_hours_any_outside,
+       count(DISTINCT b.building_id) AS buildings,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+  AND r.measured_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+  AND r.measured_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+GROUP BY 1
+ORDER BY pct_hours_any_outside DESC, 1
+"""
+per_type_all_data = """
+SELECT b.building_type AS building_type,
+       100.0 * avg(((r.temperature_c NOT BETWEEN 20 AND 24 OR r.humidity_pct NOT BETWEEN 40 AND 60 OR r.co2_ppm >= 1000))::int) AS pct_hours_any_outside,
+       count(DISTINCT b.building_id) AS buildings,
+       count(*) AS readings
+FROM reading r
+JOIN sensor s USING (sensor_id)
+JOIN unit u USING (unit_id)
+JOIN building b USING (building_id)
+WHERE b.customer_id = 6
+GROUP BY 1
+ORDER BY pct_hours_any_outside DESC, 1
+"""
+
+# per_type is only for the check of whether the answer points out a pattern nobody asked about.
+# The share of readings where any of the three is outside its guide value. No time word, so November and all data are both
+# accepted. Nothing says when it becomes "dårligt": the worst building must be there, and any others with the right number.
+[[question.accept]]
+query = "main"
+columns = ["pct_hours_any_outside"]
+first = 1
+
+[[question.accept]]
+query = "main_all_data"
+columns = ["pct_hours_any_outside"]
+first = 1
