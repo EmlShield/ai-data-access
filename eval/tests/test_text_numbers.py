@@ -63,6 +63,50 @@ def test_numbers(answer, expected):
     assert verdicts(answer) == expected
 
 
+@pytest.mark.parametrize(("answer", "value", "expected"), [
+    # with decimals: cut off or rounded (ADR-012 Amendment 3)
+    ("36,808", "36.8088646023072253", "found"),
+    ("36,809", "36.8088646023072253", "found"),
+    ("0,254", "0.25454461378902598668", "found"),
+    ("36,807", "36.8088646023072253", "hand_check"),
+    ("36,810", "36.8088646023072253", "hand_check"),
+    ("0,2 lavere", "-0.29", "found"),  # the sign is left out before the cut
+    # whole numbers keep the old rule
+    ("434", "434.9", "wrong"),
+    ("435", "434.9", "wrong"),
+])
+def test_a_number_with_decimals_may_be_cut_off(answer, value, expected):
+    assert list(verdicts(answer, rows=({"v": value},)).values()) == [expected]
+
+
+@pytest.mark.parametrize(("answer", "expected"), [
+    # a limit for 1.8 (ADR-012 Amendment 3)
+    ("under 2 %", {"2": "hand_check"}),
+    ("**Under** **2 %**", {"2": "hand_check"}),
+    ("mere end 1 %", {"1": "hand_check"}),
+    ("mindre enn 2 %", {"2": "hand_check"}),  # Norwegian
+    ("højst 2 %", {"2": "hand_check"}),
+    ("maks. 2 %", {"2": "hand_check"}),
+    ("≤ 2 %", {"2": "hand_check"}),
+    # not a limit
+    ("2 %", {"2": "wrong"}),
+    ("lav<br>2 %", {"2": "wrong"}),
+    ("under hele perioden 2 %", {"2": "wrong"}),  # the word has to be right before the number
+    ("2 %, altså under 2 %", {"2": "wrong"}),  # the first one is a mistake on its own
+    ("under 2 %, altså 2 %", {"2": "wrong"}),
+    # only "wrong" changes
+    ("under 1,8 %", {"1,8": "found"}),
+    ("under ca. 2 %", {"2": "found"}),
+])
+def test_a_limit_goes_to_hand_check_instead_of_wrong(answer, expected):
+    assert verdicts(answer, rows=({"v": "1.8"},)) == expected
+
+
+def test_the_reason_says_that_the_number_was_cut_off():
+    entry, = check_answer(make_log("36,808 %", rows=({"v": "36.8088"},)))
+    assert entry["reason"] == "36.8088 in the rows, cut off"
+
+
 @pytest.mark.parametrize(("answer", "expected"), [
     # in the rows
     ("Sidst set 2026‑11‑10 02:00", {"2026-11-10 02:00": "found"}),
