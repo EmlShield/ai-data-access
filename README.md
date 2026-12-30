@@ -308,10 +308,12 @@ python -m evaluation.text_numbers --results ../results/dev-1
 ```
 
 It writes `numbers.csv`: one verdict per different number (or date) in each answer. `found`: it is in the
-rows the run fetched; `skipped`: it isn't data (from the context the model got, the question, the period or the
-customer's number); `wrong`: a whole number for a value that isn't whole, without "ca."; `hand_check`: the
-script can't find it, so it is calculated or made up. Fill in `hand_verdict` as above. The check only sees
-that a number is in the data, not that it is on the right building or in the right order.
+rows the run fetched, rounded or, if it has decimals, cut off (36.808 for 36.8088); `skipped`: it isn't data
+(from the context the model got, the question, the period or the customer's number); `wrong`: a whole number
+for a value that isn't whole, without "ca."; `hand_check`: the script can't find it, so it is calculated or
+made up, or it is a whole number after a limit word ("under 2 %" for 1.8), which can be true. Fill in
+`hand_verdict` as above. The check only sees that a number is in the data, not that it is on the right
+building or in the right order.
 
 **5. Tables:**
 

@@ -1,4 +1,4 @@
-"""Number check: are the numbers in the answer in the data the run fetched? (ADR-012 Amendment 2)
+"""Number check: are the numbers in the answer in the data the run fetched? (ADR-012 Amendment 2-3)
 
 Run with (after the runner, see README):
     python -m evaluation.text_numbers --results <results folder> [--questions <question file>]
@@ -7,12 +7,14 @@ It reads runs.csv and the copied run logs in the results folder and writes numbe
 one row per different number (or date) in each answer.
 
 Verdicts, tried in this order:
-    found       it is in the rows the model saw, by the number rules in questions.toml
+    found       it is in the rows the model saw, by the number rules in questions.toml.
+                A number with decimals may also be cut off: 36.808 for 36.8088
     skipped     it isn't data: from the context files, the question or the period the run searched,
                 or the number of the customer asking
     wrong       a whole number for a value that isn't whole, and the text doesn't say "ca."
-    hand_check  the script can't find it: calculated, or made up. Fill in hand_verdict (correct or
-                wrong) in numbers.csv; running the check again keeps it.
+    hand_check  the script can't find it: calculated, or made up. Or it would be wrong, but comes
+                after a limit word ("under 2 %" for 1.8), so the sentence can be true. Fill in
+                hand_verdict (correct or wrong) in numbers.csv; running the check again keeps it.
 
 It only sees that a number is there. It can't see a real number on the wrong building, a wrong
 order, or a wrong number that happens to be somewhere else in the rows or in the context files.
@@ -25,6 +27,7 @@ import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +83,12 @@ NUMBER = re.compile(r"(?<![0-9.,])[0-9]{1,3}(?: [0-9]{3})+(?![0-9])(?:[.,][0-9]+
                     r"|(?<![^\W_])[0-9]+(?:[.,][0-9]+)*")
 APPROXIMATE = re.compile(r"(?:\b(?:ca|cirka|omkring|næsten|omtrent)\b\.?|≈|~)[\s*]*$",
                          re.IGNORECASE)
+# "under 2 %": a limit, not a value. Danish, and Norwegian as the model sometimes slips into it.
+# Not < and >: the answers contain <br>.
+LIMIT = re.compile(r"(?:\b(?:under|over|(?:mere|mindre|flere|færre|højere|lavere) end"
+                   r"|(?:mer|mindre|flere|færre|høyere|lavere) enn|mindst|minst|højst|høyst"
+                   r"|maks|maksimalt|maksimum|minimum|op til|opp til)\b\.?|[≤≥])[\s*]*$",
+                   re.IGNORECASE)
 # "kunde 6", "kundenummer (6)", "customer_id = 6": who is asking, not data
 CUSTOMER = re.compile(r"\b(?:kunde(?:nummer)?|customer(?:_id)?)[\s*`]*(?:nr\.?|=|:|\()?[\s*`]*$",
                       re.IGNORECASE)
@@ -96,6 +105,7 @@ class Item:
     start: int
     date: DateParts | None = None
     approximate: bool = False
+    limit: bool = False  # after "under", "mindst" and the like
     customer: bool = False  # written as a customer's number
 
 
@@ -141,6 +151,7 @@ def read_text(text: str, names: Iterable[str] = ()) -> tuple[list[Item], list[It
     for m in NUMBER.finditer(text):
         items.append(Item(m.group(), m.start(),
                           approximate=bool(APPROXIMATE.search(text[:m.start()][-20:])),
+                          limit=bool(LIMIT.search(text[:m.start()][-20:])),
                           customer=bool(CUSTOMER.search(text[:m.start()][-30:]))))
     return named, sorted(items, key=lambda item: item.start)
 
@@ -225,6 +236,15 @@ def _date_in(written: DateParts, dates: list[DateParts]) -> bool:
                for date in exact)
 
 
+def cut_off_match(written: str, value: str) -> bool:
+    """A number with decimals may be cut off instead of rounded: 36.808 for 36.8088. Whole numbers
+    may not: 434 for 434.9 stays wrong (ADR-012 Amendment 3)."""
+    if "." not in written:
+        return False
+    last_place = Decimal(1).scaleb(-len(written.split(".")[1]))  # 3 decimals -> 0.001
+    return Decimal(value).quantize(last_place, ROUND_DOWN) == Decimal(written)
+
+
 def judge(item: Item, data: Known) -> tuple[str, str]:
     """(verdict, reason) for one date or number."""
     if item.date:
@@ -240,6 +260,9 @@ def judge(item: Item, data: Known) -> tuple[str, str]:
     for value in data.values:
         if any(values_match(w, value) for w in written):
             return "found", f"{value} in the rows"
+    for value in data.values:
+        if any(cut_off_match(w, value) for w in written):
+            return "found", f"{value} in the rows, cut off"
     # A whole number either side of a value that isn't whole: 434 and 435 for 434.9
     whole = [value for value in data.values for w in written if "." not in w
              and int(w) in (math.floor(float(value)), math.ceil(float(value)))]
@@ -249,6 +272,8 @@ def judge(item: Item, data: Known) -> tuple[str, str]:
         return "skipped", "in the context files"
     if any(values_match(w, g) for w in written for q in data.given for g in readings(q)):
         return "skipped", "in the question"
+    if whole and item.limit:  # can be true, but the script can't tell which value it is about
+        return "hand_check", f"a limit, close to {whole[0]} in the rows"
     if whole:
         return "wrong", f'a whole number for {whole[0]}, without "ca."'
     return "hand_check", "not in the rows: calculated or made up"
