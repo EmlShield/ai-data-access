@@ -20,6 +20,7 @@ from evaluation.review import (
     REVIEW_FIELDS,
     VERDICT_FIELDS,
     VERDICTS_CSV,
+    check_question,
     compare,
     comparison_text,
     draw,
@@ -62,6 +63,11 @@ def test_10_percent_blind_and_10_percent_review(tmp_path, questions, blind, revi
     result = draw(save(tmp_path, evaluation(questions)), seed=1)
     assert (result["runs"], len(result["blind"]), len(result["review"])) == (
         questions * 10, blind, review)
+
+
+def test_with_3_rounds_24_of_the_120_runs_are_drawn(tmp_path):
+    result = draw(save(tmp_path, evaluation(20, rounds=3)), seed=1)
+    assert (result["runs"], len(result["blind"]), len(result["review"])) == (120, 12, 12)
 
 
 def test_no_run_is_in_both_groups(tmp_path):
@@ -230,6 +236,7 @@ def test_a_missing_verdict_stops_it(checked, part):
     ("number", {"checker_verdict": NOTHING}, "number can't have the verdict"),
     ("order", {"part": "ordre"}, "the part 'ordre' doesn't exist"),
     ("wrong_building", {"statement": "24 has the number of 25"}, "must have an empty statement"),
+    ("cannot_answer", {"statement": "doesn't say so"}, "must have an empty statement"),
     ("judgement", {"statement": ""}, "judgement needs a statement"),
     ("advice", {"statement": "open a window"}, "advice needs a statement, or"),
     ("judgement", {"section": ""}, "judgement needs a section, or 'none'"),
@@ -265,6 +272,42 @@ def test_a_row_too_many_stops_it(checked, part, extra, message):
     folder, rows = checked
     with pytest.raises(ValueError, match=message):
         blind(folder, [*rows, {**next(r for r in rows if r["part"] == part), **extra}])
+
+
+def check(folder, rows, question, **more):
+    write_csv(folder / VERDICTS_CSV, VERDICT_FIELDS, rows)
+    return check_question(folder, question, folder / "questions.toml", **more)
+
+
+def test_one_question_is_checked_while_the_others_are_missing(checked):
+    folder, rows = checked
+    first = [r for r in rows if r["question_id"] == "01"]
+    assert check(folder, first, "01") == (
+        "Question 01 is complete: 10 number, 10 wrong_building, 10 order, 20 judgement, 10 advice. "
+        "Without verdicts: 02")
+    assert check(folder, rows, "02").endswith("Without verdicts: none")
+    with pytest.raises(ValueError, match="question 02, access a, round 1: 0 rows for order"):
+        check(folder, first, "02")
+    with pytest.raises(ValueError, match="no runs of question 1"):
+        check(folder, first, "1")
+
+
+@pytest.mark.parametrize("change", [{"question_id": "02"}, {"run_id": "unknown"}])
+def test_a_wrong_question_or_run_id_is_found_in_the_question(checked, change):
+    folder, rows = checked
+    rows[2].update(change)
+    with pytest.raises(ValueError, match="this run isn't in runs.csv"):
+        check(folder, rows, "01")
+
+
+def test_without_the_context_files_judgement_and_advice_are_not_required(checked):
+    folder, rows = checked
+    rest = [r for r in rows if r["part"] not in ("judgement", "advice")]
+    assert check(folder, rest, "01", without_context=True)
+    with pytest.raises(ValueError, match="no row for judgement"):
+        check(folder, rest, "01")
+    with pytest.raises(ValueError, match="0 rows for order"):
+        check(folder, [r for r in rest if r["part"] != "order"], "01", without_context=True)
 
 
 # The comparison. In both blind runs the checker says:
@@ -317,7 +360,7 @@ def test_full_agreement_is_0_percent_and_nothing_to_check_is_not_a_statement(agr
 def test_different_verdicts_and_added_statements_count(agreed):
     folder, rows = agreed
     of(rows, "judgement")["verdict"] = "wrong"
-    of(rows, "order")["verdict"] = NOTHING  # not the same as correct
+    of(rows, "order")["verdict"] = "wrong"
     result = filled_in(folder, [*rows, added(rows)])
     assert result["groups"] == {
         STATEMENTS: {"statements": 5, "different": 1, "added": 1, "percent": 40.0,
@@ -331,9 +374,18 @@ def test_different_verdicts_and_added_statements_count(agreed):
     assert {(d["part"], d["statement"], d["checker_verdict"], d["reviewer_verdict"])
             for d in result["disagreements"]} == {
         ("judgement", "it is too humid", "correct", "wrong"),
-        ("order", "", "correct", NOTHING),
+        ("order", "", "correct", "wrong"),
         ("advice", "open a window", "", "wrong")}
     assert "checker missed it, you wrong (open a window)" in comparison_text(result)
+
+
+def test_correct_and_nothing_to_check_agree_for_a_whole_run_but_not_for_a_statement(agreed):
+    folder, rows = agreed
+    of(rows, "order")["verdict"] = NOTHING  # both say that no error was found
+    of(rows, "judgement")["verdict"] = NOTHING  # not a judgement: the two see it differently
+    result = filled_in(folder, rows)
+    assert result["groups"][OTHER]["different"] == 0
+    assert [d["part"] for d in result["disagreements"]] == ["judgement"]
 
 
 def test_a_statement_written_in_the_empty_row_counts_as_different(agreed):
@@ -347,7 +399,7 @@ def test_a_statement_written_in_the_empty_row_counts_as_different(agreed):
 
 @pytest.mark.parametrize(("different", "percent", "conclusion"), [
     (0, 20.0, "not above 20 %, the checker's verdicts can be used"),
-    (1, 40.0, "above 20 %, check all of them yourself")])
+    (1, 40.0, "above 20 %, so only the drawn runs count for judgement and advice")])
 def test_exactly_20_percent_is_not_above_the_limit(agreed, different, percent, conclusion):
     folder, rows = agreed
     if different:
@@ -376,7 +428,7 @@ def test_a_group_with_nothing_to_check_gets_no_conclusion(checked):
         row["verdict"] = NOTHING if row["part"] in ("judgement", "advice") else "correct"
     text = comparison_text(filled_in(folder, listed))
     assert f"{STATEMENTS}: nothing in the blind runs" in text
-    assert f"{OTHER}: above 20 %" in text
+    assert f"{OTHER}: above 20 %, so only the drawn runs count for wrong_building and order" in text
 
 
 def test_the_result_has_the_statement_as_the_checker_wrote_it(agreed):
@@ -498,11 +550,11 @@ def test_what_is_reviewed_after_an_agreed_blind_check(agreed):
 
 @pytest.mark.parametrize(("part", "expected"), [
     ("judgement", {"number": 18, "cannot_answer": 9, "wrong_building": 18, "order": 2,
-                   "judgement": 38, "advice": 18}),  # 36 in the other runs + the 2 disagreed on
-    ("order", {"number": 18, "cannot_answer": 9, "wrong_building": 18, "order": 20,
-               "judgement": 4, "advice": 2}),
+                   "judgement": 6, "advice": 2}),  # 4 in the review runs + the 2 disagreed on
+    ("order", {"number": 18, "cannot_answer": 9, "wrong_building": 2, "order": 4,
+               "judgement": 4, "advice": 2}),  # not the 16 marked wrong outside the drawn runs
 ])
-def test_a_group_above_the_limit_is_reviewed_everywhere(agreed, part, expected):
+def test_above_the_limit_only_the_drawn_runs_are_reviewed(agreed, part, expected):
     folder, rows = agreed
     changed = [r for r in rows if r["part"] == part and r["verdict"] == "correct"]
     assert len(changed) == 2  # 2 of 4, or 2 of 7
@@ -577,9 +629,9 @@ def test_statements_the_checker_missed_are_in_the_final_verdicts(agreed):
                              added(rows, statement="given up")])
     next(r for r in listed if r["statement"] == "given up")["reviewer_verdict"] = NOTHING
     next(r for r in listed if r["statement"] == "in the empty row")["reviewer_verdict"] = "correct"
-    outside = next(r for r in listed if r["run_id"] not in drawn(folder, "review"))
+    in_the_draw = next(r for r in listed if r["run_id"] in drawn(folder, "review"))
     result = final(folder, [*listed, {
-        **outside, "row": "", "part": "judgement", "statement": "seen in the review",
+        **in_the_draw, "row": "", "part": "judgement", "statement": "seen in the review",
         "reviewer_verdict": "wrong"}])
     assert {(r["statement"], r["verdict"]) for r in result} >= {
         ("in the empty row", "correct"), ("kept", "wrong"), ("given up", NOTHING),
@@ -603,21 +655,69 @@ def test_the_results_for_each_access_method(agreed):
              for cells in [line.strip("| ").split(" | ")]}
     blind_a = sum(r["question_id"] == "02" and r["access"] == "a" for r in blind_draw(folder))
     assert table["cannot_answer", "(a)"] == [
-        "5", str(blind_a), str(5 - blind_a), f"{20 * blind_a:.1f} %", "5"]
-    assert table["cannot_answer", "(b)"] == ["5", "5", "0", "100.0 %", "5"]
+        "5", str(blind_a), str(5 - blind_a), f"{20 * blind_a:.1f} %", "5", "5 runs"]
+    assert table["cannot_answer", "(b)"] == ["5", "5", "0", "100.0 %", "5", "5 runs"]
     access = of(listed, "wrong_building")["access"]
-    assert table["wrong_building", f"({access})"] == ["10", "1", "at least 9", "-", "10"]
+    assert table["wrong_building", f"({access})"] == ["10", "1", "at least 9", "-", "10", "10 runs"]
     drawn_a = sum(r["access"] == "a" for group in ("blind", "review") for r in json.loads(
         (folder / DRAW_FILE).read_text(encoding="utf-8"))[group])
-    assert table["judgement", "(a)"] == ["20", "10", "10", "50.0 %", str(2 * drawn_a)]
-    assert table["advice", "(a)"] == ["0", "0", "0", "-", "0"]
+    assert table["judgement", "(a)"] == ["20", "10", "10", "50.0 %", str(2 * drawn_a), "10 runs"]
+    assert table["advice", "(a)"] == ["0", "0", "0", "-", "0", "10 runs"]
     # the listed verdicts and those in the 2 blind runs (6 + 7)
     assert f"changed {changed} of the {len(listed) + 13} verdicts they reviewed" in "\n".join(lines)
     assert "- Disagreement in the blind check, the other checks: 0.0 % of 7" in lines
+    assert "Only the drawn runs" not in "\n".join(lines)
+
+
+def test_above_the_limit_only_the_drawn_runs_count(agreed):
+    folder, rows = agreed
+    for row in rows:
+        if row["statement"] == "it is too humid":
+            row["verdict"] = "wrong"
+    listed = review(folder, rows)  # the reviewer goes back to the checker's verdict
+    outside = next(r for r in listed
+                   if r["run_id"] not in drawn(folder, "blind") | drawn(folder, "review"))
+    result = final(folder, [*listed, {
+        **outside, "row": "", "part": "judgement", "statement": "seen outside the drawn runs",
+        "reviewer_verdict": "wrong"}])
+    in_the_draw = drawn(folder, "blind") | drawn(folder, "review")
+    for row in result:
+        counts = row["part"] not in ("judgement", "advice") or row["run_id"] in in_the_draw
+        assert bool(row["verdict"]) == counts
+    text = (folder / RESULTS_FILE).read_text(encoding="utf-8")
+    for access in "ab":
+        runs = len({r["run_id"] for r in result
+                    if r["run_id"] in in_the_draw and r["access"] == access})
+        assert (f"| judgement | ({access}) | {2 * runs} | {runs} | {runs} | 50.0 % | {2 * runs} "
+                f"| {runs} drawn runs |") in text
+        assert f"| wrong_building | ({access}) | 10 | 0 | at least 10 | - | 10 | 10 runs |" in text
+    assert "Only the drawn runs count for judgement and advice, because" in text
+    assert "added 0 statements" in text
+
+
+def test_above_the_limit_the_errors_in_the_drawn_runs_are_all_of_them(agreed):
+    folder, rows = agreed
+    for row in rows:
+        if row["part"] == "order":
+            row["verdict"] = "wrong"
+    final(folder, review(folder, rows))
+    text = (folder / RESULTS_FILE).read_text(encoding="utf-8")
+    assert "Only the drawn runs count for wrong_building and order, because" in text
+    assert "at least" not in text
+    assert "| 0.0 % |" in next(x for x in text.splitlines() if x.startswith("| wrong_building"))
+    assert "| 100.0 % |" in next(x for x in text.splitlines() if x.startswith("| order"))
 
 
 def blind_draw(folder):
     return json.loads((folder / DRAW_FILE).read_text(encoding="utf-8"))["blind"]
+
+
+def test_nothing_to_check_instead_of_correct_is_not_a_changed_verdict_for_a_whole_run(agreed):
+    folder, rows = agreed
+    listed = review(folder, rows)
+    of(listed, "order")["reviewer_verdict"] = NOTHING
+    final(folder, listed)
+    assert "changed 0 of" in (folder / RESULTS_FILE).read_text(encoding="utf-8")
 
 
 def test_an_unfinished_review_stops_it_and_changes_nothing(agreed):

@@ -1,8 +1,9 @@
-"""The review of the hand checks (ADR-008 Amendments 5, 8 and 9): a checker (an AI) gives the
+"""The review of the hand checks (ADR-008 Amendments 5 and 8-10): a checker (an AI) gives the
 verdicts a script can't, and a person reviews a part of them.
 
 Run with, in this order (see README):
     python -m evaluation.review draw --results <results folder> --seed <number>
+    python -m evaluation.review check --results <results folder> --question 05
     python -m evaluation.review blind --results <results folder> [--questions <question file>]
     python -m evaluation.review compare --results <results folder> [--questions <question file>]
     python -m evaluation.review review --results <results folder> [--questions <question file>]
@@ -14,6 +15,10 @@ them in draw.json:
     review   10 % of the runs, where the judgement and advice verdicts are reviewed
 It reads only runs.csv, which has no answers. The seed is saved, so the draw can be repeated.
 
+check, while the checker works, says what is missing or not valid in verdicts.csv for one question,
+and which questions have no verdicts yet. With --without-context, judgement and advice aren't
+required, for a try without the context files.
+
 blind, after the checker has filled in verdicts.csv, stops if a verdict is missing or not valid.
 Then it writes blind.csv: the statements from the blind runs, without anything that shows what the
 checker decided. The reviewer fills in the verdict column, and adds a row with an empty row number
@@ -21,16 +26,20 @@ for a judgement or advice the checker missed.
 
 compare puts the two next to each other and saves comparison.json. Disagreement = (different
 verdicts + added statements) / all statements in the blind runs. Rows where both say
-nothing_to_check aren't statements. It is calculated for two groups, judgement and advice and the
-other checks, so a bad result in one can't hide behind the other. Above 20 % the reviewer has to
-check everything in that group.
+nothing_to_check aren't statements. For wrong_building and order, correct and nothing_to_check are
+the same verdict: no error found. It is calculated for two groups, judgement and advice and the
+other checks, so a bad result in one can't hide behind the other. Above 20 % the checker's verdicts
+aren't trusted: for judgement, advice, wrong_building and order, only the drawn runs (blind and
+review) count then, because the reviewer has checked all of those. The numbers and cannot_answer
+are all reviewed anyway.
 
 review writes review.csv, with the checker's verdicts and notes, for the reviewer to fill in like
-blind.csv. It has: every number and cannot_answer; every wrong_building and order marked wrong;
-everything in the review runs; everything in a group above 20 %; and from the blind runs only what
-the two disagreed on.
+blind.csv. It has: every number and cannot_answer; everything in the review runs; from the blind
+runs only what the two disagreed on; and every wrong_building and order marked wrong, unless only
+the drawn runs count.
 
-final puts it together: the reviewer's verdict where there is one, otherwise the checker's. It
+final puts it together: the reviewer's verdict where there is one, otherwise the checker's (or
+none, outside the drawn runs when only they count). It
 writes final_verdicts.csv, copies the number verdicts into numbers.csv (for evaluation.report), and
 writes the results for each access method to review.md. It can be run again after a correction.
 
@@ -84,10 +93,11 @@ NOTHING = "nothing_to_check"
 NO_SECTION = "none"  # written out, so a section the checker forgot isn't read as "no support"
 PER_RUN = ("wrong_building", "order")  # one verdict per run
 PER_STATEMENT = ("judgement", "advice")  # one verdict per statement
-PARTS = ("number", "cannot_answer", *PER_RUN, *PER_STATEMENT)
+REVIEWED = ("number", "cannot_answer")  # the reviewer looks at every one
+PARTS = (*REVIEWED, *PER_RUN, *PER_STATEMENT)
 GROUPS = {
     "judgement and advice": PER_STATEMENT,
-    "the other checks": ("number", "cannot_answer", *PER_RUN),
+    "the other checks": (*REVIEWED, *PER_RUN),
 }
 
 
@@ -220,9 +230,11 @@ def draw(results_dir: Path, seed: int) -> dict:
 
 
 def problems(rows: list[dict[str, str]], runs: list[dict[str, str]],
-             open_numbers: set[tuple[str, str]], cannot_answer: set[str]) -> list[str]:
+             open_numbers: set[tuple[str, str]], cannot_answer: set[str],
+             per_statement: tuple[str, ...] = PER_STATEMENT) -> list[str]:
     """Everything that is missing or not valid in verdicts.csv. open_numbers: (run ID, number) of
-    the hand checks in numbers.csv. cannot_answer: the questions the database can't answer."""
+    the hand checks in numbers.csv. cannot_answer: the questions the database can't answer.
+    per_statement: the parts that need at least one row in every run."""
     found = []
     by_id = {run["run_id"]: run for run in runs}
     for line, row in enumerate(rows, start=2):  # line 1 is the header
@@ -234,7 +246,7 @@ def problems(rows: list[dict[str, str]], runs: list[dict[str, str]],
             continue
         if verdict not in allowed(part):
             found.append(f"line {line}: {part} can't have the verdict {verdict!r}")
-        if part in PER_RUN and statement:
+        if part in ("cannot_answer", *PER_RUN) and statement:
             found.append(f"line {line}: {part} must have an empty statement, because the text "
                          "would show the verdict in the blind check. Write it in note")
         if part in PER_STATEMENT and bool(statement) == (verdict == NOTHING):
@@ -254,7 +266,7 @@ def problems(rows: list[dict[str, str]], runs: list[dict[str, str]],
         for part in expected:
             if (number := count[run["run_id"], part]) != 1:
                 found.append(f"{name}: {number} rows for {part}, there must be 1")
-        for part in PER_STATEMENT:
+        for part in per_statement:
             if not count[run["run_id"], part]:
                 found.append(f"{name}: no row for {part}")
             elif count[run["run_id"], part] > 1 and any(
@@ -277,8 +289,9 @@ def problems(rows: list[dict[str, str]], runs: list[dict[str, str]],
     return found
 
 
-def read_verdicts(results_dir: Path, question_file: Path) -> list[dict[str, str]]:
-    """verdicts.csv, only if it is complete."""
+def read_verdicts(results_dir: Path, question_file: Path, question: str | None = None,
+                  per_statement: tuple[str, ...] = PER_STATEMENT) -> list[dict[str, str]]:
+    """verdicts.csv, only if it is complete, or only the rows of one question."""
     rows = _read(results_dir / VERDICTS_CSV)
     if rows and list(rows[0]) != VERDICT_FIELDS:
         raise ValueError(f"the columns in {VERDICTS_CSV} must be {', '.join(VERDICT_FIELDS)}")
@@ -289,8 +302,29 @@ def read_verdicts(results_dir: Path, question_file: Path) -> list[dict[str, str]
     open_numbers = {(row["run_id"], row["number"]) for row in _read(results_dir / NUMBERS_CSV)
                     if row["verdict"] == "hand_check"}
     cannot_answer = {q.id for q in questions.values() if q.cannot_answer}
-    _stop_at(problems(rows, runs, open_numbers, cannot_answer), VERDICTS_CSV)
+    if question:
+        runs = [run for run in runs if run["question_id"] == question]
+        if not runs:
+            raise ValueError(f"there are no runs of question {question}")
+        run_ids = {run["run_id"] for run in runs}
+        rows = [row for row in rows if row["question_id"] == question or row["run_id"] in run_ids]
+        open_numbers = {(run_id, number) for run_id, number in open_numbers if run_id in run_ids}
+    _stop_at(problems(rows, runs, open_numbers, cannot_answer, per_statement), VERDICTS_CSV)
     return rows
+
+
+def check_question(results_dir: Path, question: str, question_file: Path = DEV_SET_FILE,
+                   without_context: bool = False) -> str:
+    """Stops if a verdict for the question is missing or not valid. Otherwise says what is there,
+    and which questions have no verdicts yet."""
+    rows = read_verdicts(results_dir, question_file, question,
+                         () if without_context else PER_STATEMENT)
+    parts = Counter(row["part"] for row in rows)
+    started = {row["question_id"] for row in _read(results_dir / VERDICTS_CSV)}
+    left = sorted({run["question_id"] for run in finished_runs(results_dir)} - started)
+    return (f"Question {question} is complete: "
+            + ", ".join(f"{parts[part]} {part}" for part in PARTS if parts[part])
+            + f". Without verdicts: {', '.join(left) or 'none'}")
 
 
 # 3. The blind check
@@ -333,10 +367,17 @@ def _fingerprint(results_dir: Path) -> str:
     return hashlib.sha256((results_dir / VERDICTS_CSV).read_bytes()).hexdigest()
 
 
+def _same(part: str, one: str, other: str) -> bool:
+    """Do the two verdicts agree? For a whole run, correct and nothing_to_check both say that no
+    error was found."""
+    return one == other or (part in PER_RUN and "wrong" not in (one, other))
+
+
 def _disagreement(pairs: list[dict[str, str]]) -> dict:
     """How much the two disagree; no percentage without statements."""
     added = sum(pair["checker_verdict"] == "" for pair in pairs)
-    different = sum(pair["checker_verdict"] != pair["reviewer_verdict"] for pair in pairs) - added
+    different = sum(not _same(pair["part"], pair["checker_verdict"], pair["reviewer_verdict"])
+                    for pair in pairs) - added
     return {"statements": len(pairs), "different": different, "added": added,
             "percent": round(100 * (different + added) / len(pairs), 1) if pairs else None,
             # Not from the rounded percentage: 20.04 % is above the limit.
@@ -376,8 +417,8 @@ def compare(results_dir: Path, question_file: Path = DEV_SET_FILE) -> dict:
         # Only to see where a group's disagreement comes from; the limit isn't for a single part.
         "parts": {part: {key: value for key, value in of((part,)).items() if key != "above_limit"}
                   for part in PARTS},
-        "disagreements": [pair for pair in pairs
-                          if pair["checker_verdict"] != pair["reviewer_verdict"]],
+        "disagreements": [pair for pair in pairs if not _same(
+            pair["part"], pair["checker_verdict"], pair["reviewer_verdict"])],
     }
     path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return result
@@ -402,7 +443,8 @@ def comparison_text(result: dict) -> str:
         if row["percent"] is None:
             conclusion = "nothing in the blind runs, so the blind check says nothing about it"
         elif row["above_limit"]:
-            conclusion = f"above {limit} %, check all of them yourself"
+            conclusion = (f"above {limit} %, so only the drawn runs count for "
+                          + " and ".join(p for p in GROUPS[group] if p not in REVIEWED))
         else:
             conclusion = f"not above {limit} %, the checker's verdicts can be used"
         lines.append(f"{group}: {conclusion}")
@@ -417,14 +459,19 @@ def _key(row: dict[str, str]) -> tuple[str, str, str]:
     return row["run_id"], row["part"], row["statement"]
 
 
+def _only_drawn(comparison: dict) -> set[str]:
+    """The parts where only the drawn runs count: the blind check was above the limit."""
+    return {part for name, parts in GROUPS.items()
+            if comparison["groups"][name]["above_limit"] for part in parts if part not in REVIEWED}
+
+
 def review_rows(results_dir: Path, verdicts: list[dict[str, str]]) -> list[dict]:
     """The verdicts the reviewer has to look at, always in the same order. key: the verdict in
     verdicts.csv it is about, or None for a statement the reviewer added in the blind check."""
     comparison = json.loads((results_dir / COMPARISON_FILE).read_text(encoding="utf-8"))
     if comparison["verdicts_sha256"] != _fingerprint(results_dir):
         raise ValueError(f"{VERDICTS_CSV} has changed since the blind check was compared")
-    above = {part for name, parts in GROUPS.items()
-             if comparison["groups"][name]["above_limit"] for part in parts}
+    only_drawn = _only_drawn(comparison)
     blind_runs, review_runs = (_drawn(results_dir, group) for group in ("blind", "review"))
     disagreed, rows = {}, []
     for pair in comparison["disagreements"]:
@@ -440,9 +487,9 @@ def review_rows(results_dir: Path, verdicts: list[dict[str, str]]) -> list[dict]
         if row["run_id"] in blind_runs:
             needed = pair is not None  # where the two agreed, it is already decided
         else:
-            needed = (part in ("number", "cannot_answer") or part in above
-                      or row["run_id"] in review_runs
-                      or (part in PER_RUN and row["checker_verdict"] == "wrong"))
+            needed = (part in REVIEWED or row["run_id"] in review_runs
+                      or (part in PER_RUN and row["checker_verdict"] == "wrong"
+                          and part not in only_drawn))
         if needed:
             rows.append({**row, "key": _key(row),
                          "statement": pair["statement"] if pair else row["statement"],
@@ -464,12 +511,21 @@ def write_review(results_dir: Path, question_file: Path = DEV_SET_FILE) -> list[
 
 
 def final_verdicts(results_dir: Path, question_file: Path = DEV_SET_FILE) -> list[dict[str, str]]:
-    """Every verdict: the reviewer's where there is one, otherwise the checker's."""
+    """Every verdict: the reviewer's where there is one, otherwise the checker's. It is empty, so
+    it doesn't count, outside the drawn runs for a part where only they count."""
     verdicts = read_verdicts(results_dir, question_file)
     listed = review_rows(results_dir, verdicts)
     runs = {row["run_id"]: {field: row[field] for field in RUN_FIELDS} for row in verdicts}
     filled = _filled_in(results_dir / REVIEW_CSV, REVIEW_FIELDS, listed, set(runs))
     blind_runs = _drawn(results_dir, "blind")
+    drawn_runs = blind_runs | _drawn(results_dir, "review")
+    only_drawn = _only_drawn(json.loads(
+        (results_dir / COMPARISON_FILE).read_text(encoding="utf-8")))
+
+    def counted(row: dict[str, str]) -> str:
+        if row["part"] in only_drawn and row["run_id"] not in drawn_runs:
+            return ""
+        return row["reviewer_verdict"] or row["checker_verdict"]
 
     reviewed, added = {}, []
     for row in filled:
@@ -485,37 +541,49 @@ def final_verdicts(results_dir: Path, question_file: Path = DEV_SET_FILE) -> lis
     for row in verdicts:
         agreed = {"reviewer_verdict": row["checker_verdict"] if row["run_id"] in blind_runs else ""}
         rows.append({**row, **reviewed.get(_key(row), agreed)})
-    return [{**row, "verdict": row["reviewer_verdict"] or row["checker_verdict"]}
+    return [{**row, "verdict": counted(row)}
             for row in sorted([*rows, *added], key=_place)]
 
 
 def results_text(rows: list[dict[str, str]], comparison: dict) -> str:
     """The results for each access method as a table, and what the review changed."""
+    only_drawn = _only_drawn(comparison)
     lines = ["# Results of the hand checks", "",
              "Generated by `python -m evaluation.review final`. The numbers in the text are in "
              "results.md (`python -m evaluation.report`).", "",
-             "| | access | checked | correct | wrong | share correct | reviewed by a person |",
-             "|---" * 7 + "|"]
+             "| | access | checked | correct | wrong | share correct | reviewed by a person "
+             "| from |",
+             "|---" * 8 + "|"]
     for part in PARTS[1:]:  # not the numbers
         for access in sorted({row["access"] for row in rows}):
-            group = [row for row in rows if (row["part"], row["access"]) == (part, access)
-                     and row["verdict"] != NOTHING]
+            counted = [row for row in rows if (row["part"], row["access"]) == (part, access)
+                       and row["verdict"]]
+            group = [row for row in counted if row["verdict"] != NOTHING]
             wrong = sum(row["verdict"] == "wrong" for row in group)
             correct = len(group) - wrong
-            # The runs marked correct aren't all reviewed, so there can be more errors.
-            errors = f"at least {wrong}" if part in PER_RUN else str(wrong)
-            percent = (f"{100 * correct / len(group):.1f} %"
-                       if group and part not in PER_RUN else "-")
+            # The runs marked correct aren't all reviewed, so there can be more errors. In the
+            # drawn runs they are.
+            at_least = part in PER_RUN and part not in only_drawn
+            errors = f"at least {wrong}" if at_least else str(wrong)
+            percent = f"{100 * correct / len(group):.1f} %" if group and not at_least else "-"
+            runs = len({row["run_id"] for row in counted})
             lines.append(f"| {part} | ({access}) | {len(group)} | {correct} | {errors} | {percent} "
-                         f"| {sum(bool(row['reviewer_verdict']) for row in group)} |")
+                         f"| {sum(bool(row['reviewer_verdict']) for row in group)} "
+                         f"| {runs} {'drawn ' if part in only_drawn else ''}runs |")
     both = [row for row in rows if row["reviewer_verdict"] and row["checker_verdict"]]
     # Also a statement written in the empty row of a run where the checker found nothing.
-    added = [row for row in rows if row["part"] in PER_STATEMENT and row["verdict"] != NOTHING
-             and row["checker_verdict"] in ("", NOTHING)]
-    changed = sum(row["reviewer_verdict"] != row["checker_verdict"] and row not in added
-                  for row in both)
+    added = [row for row in rows if row["part"] in PER_STATEMENT
+             and row["verdict"] not in ("", NOTHING) and row["checker_verdict"] in ("", NOTHING)]
+    changed = sum(row not in added and not _same(
+        row["part"], row["checker_verdict"], row["reviewer_verdict"]) for row in both)
     lines += ["", "wrong_building and order are counted per run, judgement and advice per "
-              "statement.", "",
+              "statement.", ""]
+    if only_drawn:
+        *names, last = [part for part in PARTS if part in only_drawn]
+        lines += [f"Only the drawn runs count for {', '.join(names)} and {last}, because "
+                  f"the blind check was above {comparison['limit_percent']} %. They are a random "
+                  "sample of the runs, and a person has checked all of them.", ""]
+    lines += [
               f"The reviewer changed {changed} of the {len(both)} verdicts they reviewed, and "
               f"added {len(added)} statements the checker missed.", ""]
     for name, group in comparison["groups"].items():
@@ -548,6 +616,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="The review of the hand checks.")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, text in (("draw", "pick the runs a person checks"),
+                       ("check", f"check one question in {VERDICTS_CSV}"),
                        ("blind", f"check {VERDICTS_CSV} and write {BLIND_CSV}"),
                        ("compare", f"compare the filled-in {BLIND_CSV} with {VERDICTS_CSV}"),
                        ("review", f"write {REVIEW_CSV}, the verdicts a person has to review"),
@@ -560,6 +629,10 @@ def main() -> None:
         else:
             command.add_argument("--questions", type=Path, default=DEV_SET_FILE,
                                  help="question file (default: the dev set)")
+        if name == "check":
+            command.add_argument("--question", required=True, help="the question's ID, as 05")
+            command.add_argument("--without-context", action="store_true",
+                                 help="judgement and advice aren't checked yet")
     args = parser.parse_args()
     sys.stdout.reconfigure(errors="replace")  # a letter the terminal doesn't have can't stop it
     folder = args.results.resolve()
@@ -568,6 +641,9 @@ def main() -> None:
             result = draw(folder, args.seed)
             print(f"{result['runs']} runs, seed {result['seed']}: {len(result['blind'])} for the "
                   f"blind check, {len(result['review'])} for the review. Saved {DRAW_FILE}")
+        elif args.command == "check":
+            print(check_question(folder, args.question, args.questions.resolve(),
+                                 args.without_context))
         elif args.command == "blind":
             rows = write_blind(folder, args.questions.resolve())
             print(f"{VERDICTS_CSV} is complete. {len(rows)} rows from "
