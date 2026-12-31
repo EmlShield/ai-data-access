@@ -326,6 +326,27 @@ correct runs per access method and per question, as two results (script only, wh
 as not correct, and with the hand verdicts), the numbers in the text the same way (if step 4 was run),
 and tokens, time and cost per run (mean, p50, p95).
 
+**6. Review the hand checks** (optional). A checker (we use an AI other than the one being tested) gives
+the verdicts a script can't: the open numbers, the questions the database can't answer, a number on the
+wrong building, a wrong order, and the judgements and advice in the answers. A person reviews part of them.
+The commands run in this order, all with `--results ../results/dev-1` (and `--questions` for another
+question set, except `draw`):
+
+| Command | What it does |
+|---|---|
+| `python -m evaluation.review draw --seed 1` | Before anyone reads the answers: picks 10 % of the runs for a blind check and 10 % others for the review (`draw.json`) |
+| *the checker fills in `verdicts.csv`* | The columns and the rules are at the top of `eval/src/evaluation/review.py`. `python -m evaluation.review check --question 05` says if anything is missing for a question |
+| `python -m evaluation.review blind` | Stops if a verdict is missing. Writes `blind.csv`: the blind runs without the checker's verdicts |
+| *the person fills in `blind.csv`* | |
+| `python -m evaluation.review compare` | How much the two disagree, for judgement and advice and for the other checks. Above 20 % the checker isn't trusted there: only the 20 % of the runs that a person checks count for judgement, advice, wrong building and order |
+| `python -m evaluation.review review` | Writes `review.csv`: what the person has to review, with the checker's verdicts and notes |
+| *the person fills in `review.csv`* | |
+| `python -m evaluation.review final` | Writes `final_verdicts.csv` and the results (`review.md`), and copies the number verdicts into `numbers.csv`. Then run step 5 again |
+
+The files a person fills in use semicolons, so a Danish spreadsheet opens them in columns. A verdict is
+`correct`, `wrong` or `nothing_to_check`. To add a judgement or advice the checker missed, add a row with an
+empty `row` and copy the `run_id`.
+
 ## The mock database
 
 PostgreSQL 18 with indoor-climate sensor data. The schema is designed from the general domain;
